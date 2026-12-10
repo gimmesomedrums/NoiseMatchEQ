@@ -1,0 +1,84 @@
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_dsp/juce_dsp.h>
+#include "SpectrumAnalyzer.h"
+
+class NoiseMatchEQAudioProcessor : public juce::AudioProcessor,
+                                   private juce::Timer,
+                                   private juce::AudioProcessorValueTreeState::Listener
+{
+public:
+    NoiseMatchEQAudioProcessor();
+    ~NoiseMatchEQAudioProcessor() override;
+
+    // --- AudioProcessor ---
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override {}
+    bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+
+    const juce::String getName() const override { return JucePlugin_Name; }
+    bool acceptsMidi() const override  { return false; }
+    bool producesMidi() const override { return false; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override;
+
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+
+    void getStateInformation (juce::MemoryBlock& destData) override;
+    void setStateInformation (const void* data, int sizeInBytes) override;
+
+    // --- Interface avec l'editeur (thread principal) ---
+    void startLearning();
+    void stopLearning();
+    void resetMatch();
+    bool isLearning() const noexcept          { return learning.load(); }
+    bool hasMeasurement() const;
+    double getAnalysedSeconds() const noexcept { return analysedSeconds.load(); }
+    nm::Curves getCurves() const;
+
+    juce::AudioProcessorValueTreeState apvts;
+
+private:
+    static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+
+    void parameterChanged (const juce::String& parameterID, float newValue) override;
+    void timerCallback() override;
+
+    nm::Settings readSettings() const;
+    void snapshotMeasurement();
+    void rebuildFilter();
+
+    juce::dsp::Convolution convolution;
+    juce::dsp::Gain<float> outGain;
+    nm::SpectrumAnalyzer analyzer;
+
+    juce::dsp::FFT irFft { nm::kIROrder };
+    float irCalib = 1.0f;
+
+    std::atomic<bool>   learning { false };
+    std::atomic<bool>   paramsDirty { true };
+    std::atomic<double> currentSR { 0.0 };
+    std::atomic<double> analysedSeconds { 0.0 };
+    int learnTick = 0;
+
+    mutable juce::CriticalSection dataLock;      // protege measuredAvg / curves
+    juce::CriticalSection rebuildLock;
+    std::vector<float> measuredAvg;
+    double measuredSR = 44100.0;
+    bool hasMeas = false;
+    nm::Curves curves;
+
+    std::atomic<float>* pReference = nullptr;
+    std::atomic<float>* pOutput    = nullptr;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (NoiseMatchEQAudioProcessor)
+};
