@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
 #include "SpectrumAnalyzer.h"
+#include "ZeroLatencyConvolver.h"
 
 class NoiseMatchEQAudioProcessor : public juce::AudioProcessor,
                                    private juce::Timer,
@@ -55,14 +56,20 @@ private:
 
     nm::Settings readSettings() const;
     void snapshotMeasurement();
-    void rebuildFilter();
+    nm::Curves refreshCurves();                       // recalcule les courbes (affichage)
+    void publishFilter (const nm::Curves& c);         // construit le filtre et l'envoie au convolueur (fondu)
+    std::shared_ptr<nm::Filter> buildFilter (const nm::Curves& c);
+    void keepAlive (const std::shared_ptr<nm::Filter>& f);
 
-    juce::dsp::Convolution convolution;
+    nm::ZeroLatencyConvolver convolver;
     juce::dsp::Gain<float> outGain;
     nm::SpectrumAnalyzer analyzer;
 
-    juce::dsp::FFT irFft { nm::kIROrder };
-    float irCalib = 1.0f;
+    juce::dsp::FFT minPhaseFft { nm::kMinPhaseOrder };
+    juce::dsp::FFT filterFft { nm::kFFTOrder };
+    float minPhaseScale = 1.0f;
+    std::array<std::shared_ptr<nm::Filter>, 8> filterRing;   // garde les filtres en vie pour le thread audio
+    size_t ringIndex = 0;
 
     std::atomic<bool>   learning { false };
     std::atomic<bool>   paramsDirty { true };
@@ -77,7 +84,6 @@ private:
     bool hasMeas = false;
     nm::Curves curves;
 
-    std::atomic<float>* pReference = nullptr;
     std::atomic<float>* pOutput    = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (NoiseMatchEQAudioProcessor)

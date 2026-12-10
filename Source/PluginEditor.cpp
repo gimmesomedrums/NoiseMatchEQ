@@ -70,24 +70,17 @@ NoiseMatchEQAudioProcessorEditor::NoiseMatchEQAudioProcessorEditor (NoiseMatchEQ
     addAndMakeVisible (hintLabel);
 
     // Combos
-    if (auto* ref = dynamic_cast<juce::AudioParameterChoice*> (proc.apvts.getParameter ("reference")))
-        referenceBox.addItemList (ref->choices, 1);
     if (auto* sm = dynamic_cast<juce::AudioParameterChoice*> (proc.apvts.getParameter ("smoothing")))
         smoothingBox.addItemList (sm->choices, 1);
-    addAndMakeVisible (referenceBox);
     addAndMakeVisible (smoothingBox);
 
-    for (auto* l : { &referenceLabel, &smoothingLabel })
-    {
-        l->setJustificationType (juce::Justification::centred);
-        l->setColour (juce::Label::textColourId, kText);
-        addAndMakeVisible (l);
-    }
-    referenceLabel.setText (T ("Référence"), juce::dontSendNotification);
+    smoothingLabel.setJustificationType (juce::Justification::centred);
+    smoothingLabel.setColour (juce::Label::textColourId, kText);
     smoothingLabel.setText (T ("Lissage"), juce::dontSendNotification);
+    addAndMakeVisible (smoothingLabel);
 
     // Potards
-    setupKnob (*this, tiltSlider,    tiltLabel,    T ("Pente"));
+    setupKnob (*this, toneSlider,    toneLabel,    T ("Tone"));
     setupKnob (*this, amountSlider,  amountLabel,  T ("Intensité"));
     setupKnob (*this, maxGainSlider, maxGainLabel, T ("Gain max"));
     setupKnob (*this, rangeLoSlider, rangeLoLabel, T ("Plage min"));
@@ -95,9 +88,8 @@ NoiseMatchEQAudioProcessorEditor::NoiseMatchEQAudioProcessorEditor (NoiseMatchEQ
     setupKnob (*this, outputSlider,  outputLabel,  T ("Sortie"));
 
     auto& a = proc.apvts;
-    referenceAtt = std::make_unique<ComboAtt>  (a, "reference", referenceBox);
     smoothingAtt = std::make_unique<ComboAtt>  (a, "smoothing", smoothingBox);
-    tiltAtt      = std::make_unique<SliderAtt> (a, "tilt",      tiltSlider);
+    toneAtt      = std::make_unique<SliderAtt> (a, "tone",      toneSlider);
     amountAtt    = std::make_unique<SliderAtt> (a, "amount",    amountSlider);
     maxGainAtt   = std::make_unique<SliderAtt> (a, "maxgain",   maxGainSlider);
     rangeLoAtt   = std::make_unique<SliderAtt> (a, "rangelo",   rangeLoSlider);
@@ -124,9 +116,7 @@ void NoiseMatchEQAudioProcessorEditor::resized()
     statusLabel.setBounds (top.removeFromRight (360));
 
     r.removeFromTop (6);
-    panelA = r.removeFromTop (210).toFloat();
-    r.removeFromTop (14);
-    panelB = r.removeFromTop (120).toFloat();
+    panel = r.removeFromTop (330).toFloat();
     r.removeFromTop (12);
 
     auto buttons = r.removeFromTop (32);
@@ -138,18 +128,14 @@ void NoiseMatchEQAudioProcessorEditor::resized()
 
     r.removeFromTop (12);
 
-    const int cellW = r.getWidth() / 8;
+    const int cellW = r.getWidth() / 7;
     auto row = r;
-
     auto cell = [&]() { return row.removeFromLeft (cellW); };
 
-    {   auto c = cell();                                                   // Référence
-        referenceLabel.setBounds (c.removeFromTop (20));
-        referenceBox.setBounds (c.removeFromTop (28).reduced (4, 0)); }
-    {   auto c = cell(); tiltLabel.setBounds (c.removeFromTop (20)); tiltSlider.setBounds (c); }
+    {   auto c = cell(); toneLabel.setBounds (c.removeFromTop (20));    toneSlider.setBounds (c); }
     {   auto c = cell();                                                   // Lissage
         smoothingLabel.setBounds (c.removeFromTop (20));
-        smoothingBox.setBounds (c.removeFromTop (28).reduced (4, 0)); }
+        smoothingBox.setBounds (c.removeFromTop (28).reduced (8, 0)); }
     {   auto c = cell(); amountLabel.setBounds (c.removeFromTop (20));  amountSlider.setBounds (c); }
     {   auto c = cell(); maxGainLabel.setBounds (c.removeFromTop (20)); maxGainSlider.setBounds (c); }
     {   auto c = cell(); rangeLoLabel.setBounds (c.removeFromTop (20)); rangeLoSlider.setBounds (c); }
@@ -244,44 +230,38 @@ void NoiseMatchEQAudioProcessorEditor::paint (juce::Graphics& g)
     g.setFont (juce::FontOptions (22.0f, juce::Font::bold));
     g.drawText ("Noise Match EQ", 16, 14, 300, 30, juce::Justification::centredLeft);
 
-    // --- Panneau A : spectre mesuré vs référence ---
+    // Une seule vue : spectre mesuré, référence (pink noise + Tone) et courbe de correction
     float maxAbs = 0.0f;
     if (curves.valid)
         for (int i = 0; i < nm::kGridSize; ++i)
-            maxAbs = std::max ({ maxAbs, std::abs (curves.measured[(size_t) i]), std::abs (curves.target[(size_t) i]) });
+            maxAbs = std::max ({ maxAbs, std::abs (curves.measured[(size_t) i]),
+                                         std::abs (curves.target[(size_t) i]),
+                                         std::abs (curves.correction[(size_t) i]) });
 
-    const float rangeA = juce::jlimit (12.0f, 60.0f, std::ceil (maxAbs / 6.0f) * 6.0f);
-    drawGrid (g, panelA, rangeA, rangeA >= 36.0f ? 12.0f : 6.0f);
-
-    // --- Panneau B : courbe de correction ---
-    const float maxG = proc.apvts.getRawParameterValue ("maxgain")->load();
-    const float rangeB = std::max (6.0f, std::ceil (maxG / 6.0f) * 6.0f);
-    drawGrid (g, panelB, rangeB, rangeB > 12.0f ? 6.0f : 3.0f);
+    const float range = juce::jlimit (12.0f, 60.0f, std::ceil (maxAbs / 6.0f) * 6.0f);
+    drawGrid (g, panel, range, range >= 36.0f ? 12.0f : 6.0f);
 
     g.setFont (juce::FontOptions (12.0f));
     g.setColour (kText.withAlpha (0.8f));
-    g.drawText (T ("Spectre (dB, centré) : mesuré / référence"), (int) panelA.getX() + 40, (int) panelA.getY() + 4, 300, 14,
-                juce::Justification::left);
-    g.drawText (T ("Courbe de correction appliquée (dB)"), (int) panelB.getX() + 40, (int) panelB.getY() + 4, 300, 14,
-                juce::Justification::left);
+    g.drawText (T ("Spectre (dB, centré)"), (int) panel.getX() + 40, (int) panel.getY() + 4, 200, 14, juce::Justification::left);
 
     // Légende
-    g.setColour (kMeasure);
-    g.drawText (T ("● mesuré"), (int) panelA.getRight() - 190, (int) panelA.getY() + 4, 90, 14, juce::Justification::right);
-    g.setColour (kTarget);
-    g.drawText (T ("● référence"), (int) panelA.getRight() - 100, (int) panelA.getY() + 4, 94, 14, juce::Justification::right);
+    const int ly = (int) panel.getY() + 4;
+    g.setColour (kMeasure);  g.drawText (T ("● mesuré"),                 (int) panel.getRight() - 330, ly, 80,  14, juce::Justification::right);
+    g.setColour (kTarget);   g.drawText (T ("● référence (pink + Tone)"), (int) panel.getRight() - 245, ly, 150, 14, juce::Justification::right);
+    g.setColour (kCorrect);  g.drawText (T ("● correction"),             (int) panel.getRight() - 92,  ly, 86,  14, juce::Justification::right);
 
     if (curves.valid)
     {
-        drawCurve (g, panelA, rangeA, curves.measured, kMeasure, 2.0f, false);
-        drawCurve (g, panelA, rangeA, curves.target,   kTarget,  2.0f, false);
-        drawCurve (g, panelB, rangeB, curves.correction, kCorrect, 2.5f, true);
+        drawCurve (g, panel, range, curves.measured,   kMeasure, 2.0f, false);
+        drawCurve (g, panel, range, curves.target,     kTarget,  2.0f, false);
+        drawCurve (g, panel, range, curves.correction, kCorrect, 3.0f, true);
     }
     else
     {
         g.setColour (kText.withAlpha (0.5f));
         g.setFont (juce::FontOptions (15.0f));
         g.drawText (T ("Aucune analyse : clique sur « Apprendre » et lance la lecture."),
-                    panelA.toNearestInt(), juce::Justification::centred);
+                    panel.toNearestInt(), juce::Justification::centred);
     }
 }

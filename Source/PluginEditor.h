@@ -25,17 +25,17 @@ private:
     juce::TextButton learnButton, resetButton;
     juce::Label statusLabel, hintLabel;
 
-    juce::ComboBox referenceBox, smoothingBox;
-    juce::Slider tiltSlider, amountSlider, maxGainSlider, rangeLoSlider, rangeHiSlider, outputSlider;
-    juce::Label referenceLabel, tiltLabel, smoothingLabel, amountLabel,
+    juce::ComboBox smoothingBox;
+    juce::Slider toneSlider, amountSlider, maxGainSlider, rangeLoSlider, rangeHiSlider, outputSlider;
+    juce::Label toneLabel, smoothingLabel, amountLabel,
                 maxGainLabel, rangeLoLabel, rangeHiLabel, outputLabel;
 
     using SliderAtt = juce::AudioProcessorValueTreeState::SliderAttachment;
     using ComboAtt  = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
-    std::unique_ptr<ComboAtt> referenceAtt, smoothingAtt;
-    std::unique_ptr<SliderAtt> tiltAtt, amountAtt, maxGainAtt, rangeLoAtt, rangeHiAtt, outputAtt;
+    std::unique_ptr<ComboAtt> smoothingAtt;
+    std::unique_ptr<SliderAtt> toneAtt, amountAtt, maxGainAtt, rangeLoAtt, rangeHiAtt, outputAtt;
 
-    juce::Rectangle<float> panelA, panelB;
+    juce::Rectangle<float> panel;
     nm::Curves curves;
     bool wasLearning = false;
 

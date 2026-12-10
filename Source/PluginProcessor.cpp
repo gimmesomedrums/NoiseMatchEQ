@@ -3,7 +3,7 @@
 
 namespace
 {
-    const char* const kRecomputeIDs[] = { "reference", "tilt", "smoothing", "amount", "maxgain", "rangelo", "rangehi" };
+    const char* const kRecomputeIDs[] = { "tone", "smoothing", "amount", "maxgain", "rangelo", "rangehi" };
 }
 
 //==============================================================================
@@ -14,11 +14,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout NoiseMatchEQAudioProcessor::
 
     AudioProcessorValueTreeState::ParameterLayout layout;
 
-    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "reference", 1 }, "Reference",
-                    StringArray { "Bruit rose (-3 dB/oct)", "Bruit brun (-6 dB/oct)" }, 0));
-
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "tilt", 1 }, "Pente",
-                    NormalisableRange<float> (-3.0f, 3.0f, 0.1f), 0.0f, Attr().withLabel ("dB/oct")));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "tone", 1 }, "Tone",
+                    NormalisableRange<float> (-6.0f, 6.0f, 0.1f), 0.0f, Attr().withLabel ("dB/oct")));
 
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "smoothing", 1 }, "Lissage",
                     StringArray { "1/6 oct", "1/3 oct", "1/2 oct", "1 oct" }, 1));
@@ -53,8 +50,8 @@ NoiseMatchEQAudioProcessor::NoiseMatchEQAudioProcessor()
     for (auto* id : kRecomputeIDs)
         apvts.addParameterListener (id, this);
 
-    irCalib = nm::calibrateInverseFFT (irFft);
-    setLatencySamples (nm::kIRLatency);
+    minPhaseScale = nm::calibrateInverse (minPhaseFft);
+    setLatencySamples (0);
 
     startTimerHz (15);
 }
@@ -71,7 +68,7 @@ NoiseMatchEQAudioProcessor::~NoiseMatchEQAudioProcessor()
 double NoiseMatchEQAudioProcessor::getTailLengthSeconds() const
 {
     const double sr = currentSR.load();
-    return sr > 0.0 ? (double) nm::kIRLatency / sr : 0.1;
+    return sr > 0.0 ? (double) nm::kIRSize / sr : 0.1;
 }
 
 bool NoiseMatchEQAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -94,16 +91,18 @@ void NoiseMatchEQAudioProcessor::prepareToPlay (double sampleRate, int samplesPe
     spec.maximumBlockSize = (juce::uint32) juce::jmax (1, samplesPerBlock);
     spec.numChannels      = (juce::uint32) juce::jmax (1, getTotalNumOutputChannels());
 
-    convolution.prepare (spec);
     outGain.prepare (spec);
     outGain.setRampDurationSeconds (0.05);
 
     analyzer.prepare ((int) spec.numChannels, sampleRate);
 
-    setLatencySamples (nm::kIRLatency);
+    setLatencySamples (0);
 
     paramsDirty.store (false);
-    rebuildFilter();
+
+    auto initial = buildFilter (refreshCurves());
+    keepAlive (initial);
+    convolver.prepare ((int) spec.numChannels, initial.get());
 }
 
 void NoiseMatchEQAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -120,10 +119,10 @@ void NoiseMatchEQAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     if (learning.load (std::memory_order_relaxed))
         analyzer.process (buffer);
 
+    convolver.process (buffer.getArrayOfWritePointers(), juce::jmin (buffer.getNumChannels(), 2), buffer.getNumSamples());
+
     juce::dsp::AudioBlock<float> block (buffer);
     juce::dsp::ProcessContextReplacing<float> context (block);
-
-    convolution.process (context);
 
     outGain.setGainDecibels (pOutput->load());
     outGain.process (context);
@@ -135,8 +134,7 @@ nm::Settings NoiseMatchEQAudioProcessor::readSettings() const
     auto get = [this] (const char* id) { return (double) apvts.getRawParameterValue (id)->load(); };
 
     nm::Settings s;
-    s.reference    = (int) std::lround (get ("reference"));
-    s.tiltDbPerOct = get ("tilt");
+    s.toneDbPerOct = get ("tone");
 
     static const double smoothing[] = { 1.0 / 6.0, 1.0 / 3.0, 1.0 / 2.0, 1.0 };
     s.smoothingOct = smoothing[juce::jlimit (0, 3, (int) std::lround (get ("smoothing")))];
@@ -172,51 +170,67 @@ void NoiseMatchEQAudioProcessor::snapshotMeasurement()
 
 void NoiseMatchEQAudioProcessor::timerCallback()
 {
-    bool needRebuild = paramsDirty.exchange (false);
+    bool changed = paramsDirty.exchange (false);
+    const bool isLearning = learning.load();
 
-    if (learning.load())
+    if (isLearning && ++learnTick >= 3)          // ~ toutes les 0,2 s : mise a jour de l'affichage
     {
-        if (++learnTick >= 4)                 // ~ toutes les 0,27 s
-        {
-            learnTick = 0;
-            snapshotMeasurement();
-            needRebuild = true;
-        }
+        learnTick = 0;
+        snapshotMeasurement();
+        changed = true;
     }
 
-    if (needRebuild)
-        rebuildFilter();
+    if (changed)
+    {
+        const auto c = refreshCurves();
+
+        // Pendant l'apprentissage on ne touche pas au filtre : il est mis a jour a l'arret
+        if (! isLearning)
+            publishFilter (c);
+    }
 }
 
-void NoiseMatchEQAudioProcessor::rebuildFilter()
+nm::Curves NoiseMatchEQAudioProcessor::refreshCurves()
+{
+    const juce::ScopedLock sl (dataLock);
+
+    nm::Curves c;
+    if (hasMeas && ! measuredAvg.empty())
+        c = nm::computeCurves (measuredAvg, measuredSR, readSettings());
+
+    curves = c;
+    return c;
+}
+
+std::shared_ptr<nm::Filter> NoiseMatchEQAudioProcessor::buildFilter (const nm::Curves& c)
 {
     const juce::ScopedLock rl (rebuildLock);
 
-    const double sr = currentSR.load();
-    if (sr <= 0.0)
-        return;
-
-    nm::Curves c;
-    {
-        const juce::ScopedLock sl (dataLock);
-        if (hasMeas && ! measuredAvg.empty())
-            c = nm::computeCurves (measuredAvg, measuredSR, readSettings());
-        curves = c;
-    }
-
     std::vector<float> ir;
-    if (c.valid)
-        nm::buildIR (c.correction, sr, irFft, irCalib, ir);
+    const double sr = currentSR.load();
+
+    if (c.valid && sr > 0.0)
+        nm::buildMinPhaseIR (c.correction, sr, minPhaseFft, minPhaseScale, ir);
     else
         nm::buildIdentityIR (ir);
 
-    juce::AudioBuffer<float> buf (1, nm::kIRSize);
-    buf.copyFrom (0, 0, ir.data(), nm::kIRSize);
+    return nm::makeFilter (ir, filterFft);
+}
 
-    convolution.loadImpulseResponse (std::move (buf), sr,
-                                     juce::dsp::Convolution::Stereo::no,
-                                     juce::dsp::Convolution::Trim::no,
-                                     juce::dsp::Convolution::Normalise::no);
+void NoiseMatchEQAudioProcessor::keepAlive (const std::shared_ptr<nm::Filter>& f)
+{
+    filterRing[ringIndex] = f;
+    ringIndex = (ringIndex + 1) % filterRing.size();
+}
+
+void NoiseMatchEQAudioProcessor::publishFilter (const nm::Curves& c)
+{
+    if (currentSR.load() <= 0.0)
+        return;
+
+    auto f = buildFilter (c);
+    keepAlive (f);
+    convolver.submit (f.get());
 }
 
 //==============================================================================

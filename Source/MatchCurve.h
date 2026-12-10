@@ -14,9 +14,8 @@ namespace nm
     constexpr int kAnalysisSize  = 1 << kAnalysisOrder;
     constexpr int kAnalysisBins  = kAnalysisSize / 2 + 1;
 
-    constexpr int kIROrder   = 13;                             // Reponse impulsionnelle : 8192 echantillons
-    constexpr int kIRSize    = 1 << kIROrder;
-    constexpr int kIRLatency = kIRSize / 2;                    // latence de la phase lineaire
+    constexpr int kIRSize         = 4096;                      // longueur du filtre a phase minimale
+    constexpr int kMinPhaseOrder  = 15;                        // FFT de 32768 points pour le calcul du cepstre
 
     constexpr int   kGridPerOctave = 24;
     constexpr int   kGridSize      = 240;                      // 10 octaves : 20 Hz -> ~19,7 kHz
@@ -29,8 +28,7 @@ namespace nm
 
     struct Settings
     {
-        int    reference    = 0;        // 0 = bruit rose, 1 = bruit brun
-        double tiltDbPerOct = 0.0;      // pente supplementaire ajoutee a la cible
+        double toneDbPerOct = 0.0;      // pente ajoutee a la cible (bruit rose = -3 dB/oct)
         double smoothingOct = 1.0 / 3.0;
         double amount       = 1.0;      // 0..1
         double maxGainDb    = 12.0;
@@ -83,7 +81,7 @@ namespace nm
         const double binHz = sr / (double) kAnalysisSize;
         const double nyq   = sr * 0.5;
         const double half  = std::pow (2.0, s.smoothingOct * 0.5);
-        const double slope = (s.reference == 0 ? -3.0103 : -6.0206) + s.tiltDbPerOct;
+        const double slope = -3.0103 + s.toneDbPerOct;   // bruit rose + Tone
 
         std::array<double, kGridSize> M {}, T {};
 
@@ -148,70 +146,93 @@ namespace nm
         return c;
     }
 
-    // Reponse unitaire, centree (pic a kIRLatency) : aucun changement de son, meme latence.
+    // Reponse unitaire : aucun changement de son
     inline void buildIdentityIR (std::vector<float>& ir)
     {
         ir.assign ((size_t) kIRSize, 0.0f);
-        ir[(size_t) kIRLatency] = 1.0f;
+        ir[0] = 1.0f;
     }
 
-    // Calibre la normalisation de la FFT inverse (au cas ou elle varie selon le moteur utilise)
-    inline float calibrateInverseFFT (juce::dsp::FFT& fft)
+    // Correction (dB) a une frequence quelconque, interpolee sur la grille log
+    inline double dbAtFreq (const std::array<float, kGridSize>& corrDb, double f)
     {
-        std::vector<float> data ((size_t) kIRSize * 2, 0.0f);
-        for (int k = 0; k <= kIRSize / 2; ++k)
-            data[(size_t) (2 * k)] = 1.0f;
-
-        fft.performRealOnlyInverseTransform (data.data());
-
-        const float v = data[0];
-        return std::abs (v) > 1.0e-9f ? 1.0f / v : 1.0f;
-    }
-
-    // Construit un FIR a phase lineaire a partir de la courbe de correction (dB, grille log).
-    inline void buildIR (const std::array<float, kGridSize>& corrDb, double sr,
-                         juce::dsp::FFT& fft, float calib, std::vector<float>& ir)
-    {
-        const int N = kIRSize;
-        ir.assign ((size_t) N, 0.0f);
-
-        std::vector<float> data ((size_t) N * 2, 0.0f);
-
         const double f0    = gridFreq (0);
         const double fLast = gridFreq (kGridSize - 1);
 
-        for (int k = 0; k <= N / 2; ++k)
+        if (f <= f0)                          // retombe vers 0 dB a 0 Hz
         {
-            const double f = (double) k * sr / (double) N;
-            double dB;
+            const double r = f / f0;
+            return (double) corrDb[0] * r * r;
+        }
+        if (f >= fLast)
+            return (double) corrDb[(size_t) (kGridSize - 1)];
 
-            if (f <= f0)
-            {
-                const double r = f / f0;                       // retombe vers 0 dB a 0 Hz
-                dB = (double) corrDb[0] * r * r;
-            }
-            else if (f >= fLast)
-            {
-                dB = (double) corrDb[(size_t) (kGridSize - 1)];
-            }
-            else
-            {
-                const double pos  = std::log2 (f / f0) * (double) kGridPerOctave;
-                const int    i0   = juce::jlimit (0, kGridSize - 2, (int) std::floor (pos));
-                const double frac = pos - (double) i0;
-                dB = (double) corrDb[(size_t) i0] * (1.0 - frac) + (double) corrDb[(size_t) (i0 + 1)] * frac;
-            }
+        const double pos  = std::log2 (f / f0) * (double) kGridPerOctave;
+        const int    i0   = juce::jlimit (0, kGridSize - 2, (int) std::floor (pos));
+        const double frac = pos - (double) i0;
+        return (double) corrDb[(size_t) i0] * (1.0 - frac) + (double) corrDb[(size_t) (i0 + 1)] * frac;
+    }
 
-            data[(size_t) (2 * k)] = (float) std::pow (10.0, dB / 20.0);
+    // Facteur de normalisation de la FFT inverse complexe (selon le moteur FFT utilise)
+    inline float calibrateInverse (juce::dsp::FFT& fft)
+    {
+        const int L = fft.getSize();
+        std::vector<juce::dsp::Complex<float>> in ((size_t) L, juce::dsp::Complex<float> (1.0f, 0.0f)), out ((size_t) L);
+        fft.perform (in.data(), out.data(), true);
+        const float v = out[0].real();
+        return std::abs (v) > 1.0e-9f ? 1.0f / v : 1.0f;
+    }
+
+    // Filtre a PHASE MINIMALE (latence nulle) qui reproduit la courbe en dB, par la methode du cepstre.
+    inline void buildMinPhaseIR (const std::array<float, kGridSize>& corrDb, double sr,
+                                 juce::dsp::FFT& fftL, float invScale, std::vector<float>& ir)
+    {
+        using C = juce::dsp::Complex<float>;
+        const int L = fftL.getSize();
+        const double ln10over20 = std::log (10.0) / 20.0;
+
+        std::vector<C> a ((size_t) L), b ((size_t) L);
+
+        // 1) log-amplitude symetrique
+        for (int k = 0; k <= L / 2; ++k)
+        {
+            const float lm = (float) (dbAtFreq (corrDb, (double) k * sr / (double) L) * ln10over20);
+            a[(size_t) k] = C (lm, 0.0f);
+            if (k > 0 && k < L / 2)
+                a[(size_t) (L - k)] = C (lm, 0.0f);
         }
 
-        fft.performRealOnlyInverseTransform (data.data());
-
-        const double twoPi = juce::MathConstants<double>::twoPi;
-        for (int n = 0; n < N; ++n)
+        // 2) cepstre reel, puis repliement causal
+        fftL.perform (a.data(), b.data(), true);
+        for (int n = 0; n < L; ++n)
         {
-            const double w = 0.5 * (1.0 - std::cos (twoPi * (double) n / (double) N));   // Hann centre
-            ir[(size_t) n] = (float) ((double) data[(size_t) ((n + N / 2) % N)] * (double) calib * w);
+            const float c = b[(size_t) n].real() * invScale;
+            float v = 0.0f;
+            if (n == 0 || n == L / 2) v = c;
+            else if (n < L / 2)       v = 2.0f * c;
+            a[(size_t) n] = C (v, 0.0f);
+        }
+
+        // 3) log-spectre complexe -> spectre complexe
+        fftL.perform (a.data(), b.data(), false);
+        for (int k = 0; k < L; ++k)
+        {
+            const float mag = std::exp (b[(size_t) k].real());
+            const float ph  = b[(size_t) k].imag();
+            a[(size_t) k] = C (mag * std::cos (ph), mag * std::sin (ph));
+        }
+
+        // 4) reponse impulsionnelle, tronquee avec un fondu sur la fin
+        fftL.perform (a.data(), b.data(), true);
+
+        ir.assign ((size_t) kIRSize, 0.0f);
+        const int fade = kIRSize / 8;
+        for (int n = 0; n < kIRSize; ++n)
+        {
+            float w = 1.0f;
+            if (n >= kIRSize - fade)
+                w = 0.5f + 0.5f * std::cos (juce::MathConstants<float>::pi * (float) (n - (kIRSize - fade)) / (float) fade);
+            ir[(size_t) n] = b[(size_t) n].real() * invScale * w;
         }
     }
 }
