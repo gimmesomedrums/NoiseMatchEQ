@@ -14,9 +14,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout NoiseMatchEQAudioProcessor::
 
     AudioProcessorValueTreeState::ParameterLayout layout;
 
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "tone", 1 }, "Tone",
-                    NormalisableRange<float> (-6.0f, 6.0f, 0.1f), 0.0f, Attr().withLabel ("dB/oct")));
-
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "smoothing", 1 }, "Lissage",
                     StringArray { "1/6 oct", "1/3 oct", "1/2 oct", "1 oct" }, 1));
 
@@ -31,6 +28,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout NoiseMatchEQAudioProcessor::
 
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "rangehi", 1 }, "Plage max",
                     NormalisableRange<float> (2000.0f, 20000.0f, 10.0f, 0.6f), 16000.0f, Attr().withLabel ("Hz")));
+
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "tone", 1 }, "Tone",
+                    NormalisableRange<float> (-6.0f, 6.0f, 0.1f), 0.0f, Attr().withLabel ("dB")));
 
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "output", 1 }, "Sortie",
                     NormalisableRange<float> (-12.0f, 12.0f, 0.1f), 0.0f, Attr().withLabel ("dB")));
@@ -134,7 +134,7 @@ nm::Settings NoiseMatchEQAudioProcessor::readSettings() const
     auto get = [this] (const char* id) { return (double) apvts.getRawParameterValue (id)->load(); };
 
     nm::Settings s;
-    s.toneDbPerOct = get ("tone");
+    s.toneDb = get ("tone");
 
     static const double smoothing[] = { 1.0 / 6.0, 1.0 / 3.0, 1.0 / 2.0, 1.0 };
     s.smoothingOct = smoothing[juce::jlimit (0, 3, (int) std::lround (get ("smoothing")))];
@@ -194,9 +194,8 @@ nm::Curves NoiseMatchEQAudioProcessor::refreshCurves()
 {
     const juce::ScopedLock sl (dataLock);
 
-    nm::Curves c;
-    if (hasMeas && ! measuredAvg.empty())
-        c = nm::computeCurves (measuredAvg, measuredSR, readSettings());
+    // Sans analyse, computeCurves ne renvoie que le tilt Tone
+    nm::Curves c = nm::computeCurves (hasMeas ? measuredAvg : std::vector<float>(), measuredSR, readSettings());
 
     curves = c;
     return c;
@@ -209,7 +208,11 @@ std::shared_ptr<nm::Filter> NoiseMatchEQAudioProcessor::buildFilter (const nm::C
     std::vector<float> ir;
     const double sr = currentSR.load();
 
-    if (c.valid && sr > 0.0)
+    bool active = c.valid;
+    for (float v : c.correction)
+        if (std::abs (v) > 0.001f) { active = true; break; }
+
+    if (active && sr > 0.0)
         nm::buildMinPhaseIR (c.correction, sr, minPhaseFft, minPhaseScale, ir);
     else
         nm::buildIdentityIR (ir);

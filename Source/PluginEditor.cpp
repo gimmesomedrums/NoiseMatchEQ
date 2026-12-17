@@ -9,7 +9,7 @@ namespace
     const juce::Colour kGridCol { 0xff2f3541 };
     const juce::Colour kText    { 0xffc9d1d9 };
     const juce::Colour kMeasure { 0xff6cb6ff };
-    const juce::Colour kTarget  { 0xffffa657 };
+    const juce::Colour kTarget  { 0xffff6ec7 };   // rose (pink noise)
     const juce::Colour kCorrect { 0xff56d364 };
 
     float xForFreq (juce::Rectangle<float> r, double f)
@@ -132,7 +132,6 @@ void NoiseMatchEQAudioProcessorEditor::resized()
     auto row = r;
     auto cell = [&]() { return row.removeFromLeft (cellW); };
 
-    {   auto c = cell(); toneLabel.setBounds (c.removeFromTop (20));    toneSlider.setBounds (c); }
     {   auto c = cell();                                                   // Lissage
         smoothingLabel.setBounds (c.removeFromTop (20));
         smoothingBox.setBounds (c.removeFromTop (28).reduced (8, 0)); }
@@ -140,6 +139,7 @@ void NoiseMatchEQAudioProcessorEditor::resized()
     {   auto c = cell(); maxGainLabel.setBounds (c.removeFromTop (20)); maxGainSlider.setBounds (c); }
     {   auto c = cell(); rangeLoLabel.setBounds (c.removeFromTop (20)); rangeLoSlider.setBounds (c); }
     {   auto c = cell(); rangeHiLabel.setBounds (c.removeFromTop (20)); rangeHiSlider.setBounds (c); }
+    {   auto c = cell(); toneLabel.setBounds (c.removeFromTop (20));    toneSlider.setBounds (c); }
     {   auto c = cell(); outputLabel.setBounds (c.removeFromTop (20)); outputSlider.setBounds (c); }
 }
 
@@ -232,11 +232,12 @@ void NoiseMatchEQAudioProcessorEditor::paint (juce::Graphics& g)
 
     // Une seule vue : spectre mesuré, référence (pink noise + Tone) et courbe de correction
     float maxAbs = 0.0f;
-    if (curves.valid)
-        for (int i = 0; i < nm::kGridSize; ++i)
-            maxAbs = std::max ({ maxAbs, std::abs (curves.measured[(size_t) i]),
-                                         std::abs (curves.target[(size_t) i]),
-                                         std::abs (curves.correction[(size_t) i]) });
+    for (int i = 0; i < nm::kGridSize; ++i)
+    {
+        maxAbs = std::max (maxAbs, std::abs (curves.correction[(size_t) i]));
+        if (curves.valid)
+            maxAbs = std::max ({ maxAbs, std::abs (curves.measured[(size_t) i]), std::abs (curves.target[(size_t) i]) });
+    }
 
     const float range = juce::jlimit (12.0f, 60.0f, std::ceil (maxAbs / 6.0f) * 6.0f);
     drawGrid (g, panel, range, range >= 36.0f ? 12.0f : 6.0f);
@@ -248,16 +249,18 @@ void NoiseMatchEQAudioProcessorEditor::paint (juce::Graphics& g)
     // Légende
     const int ly = (int) panel.getY() + 4;
     g.setColour (kMeasure);  g.drawText (T ("● mesuré"),                 (int) panel.getRight() - 330, ly, 80,  14, juce::Justification::right);
-    g.setColour (kTarget);   g.drawText (T ("● référence (pink + Tone)"), (int) panel.getRight() - 245, ly, 150, 14, juce::Justification::right);
+    g.setColour (kTarget);   g.drawText (T ("● référence (pink noise)"), (int) panel.getRight() - 245, ly, 150, 14, juce::Justification::right);
     g.setColour (kCorrect);  g.drawText (T ("● correction"),             (int) panel.getRight() - 92,  ly, 86,  14, juce::Justification::right);
 
     if (curves.valid)
     {
         drawCurve (g, panel, range, curves.measured,   kMeasure, 2.0f, false);
         drawCurve (g, panel, range, curves.target,     kTarget,  2.0f, false);
-        drawCurve (g, panel, range, curves.correction, kCorrect, 3.0f, true);
     }
-    else
+
+    drawCurve (g, panel, range, curves.correction, kCorrect, 3.0f, true);
+
+    if (! curves.valid)
     {
         g.setColour (kText.withAlpha (0.5f));
         g.setFont (juce::FontOptions (15.0f));

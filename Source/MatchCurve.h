@@ -28,7 +28,7 @@ namespace nm
 
     struct Settings
     {
-        double toneDbPerOct = 0.0;      // pente ajoutee a la cible (bruit rose = -3 dB/oct)
+        double toneDb = 0.0;            // tilt applique APRES le calcul : +toneDb a 20 kHz, -toneDb a 20 Hz
         double smoothingOct = 1.0 / 3.0;
         double amount       = 1.0;      // 0..1
         double maxGainDb    = 12.0;
@@ -43,6 +43,15 @@ namespace nm
         std::array<float, kGridSize> correction {};   // dB, courbe d'EQ finale
         bool valid = false;
     };
+
+    // Tilt classique : pivot au centre geometrique de 20 Hz - 20 kHz (~632 Hz),
+    // +toneDb a 20 kHz et -toneDb a 20 Hz, pente constante en dB/octave entre les deux.
+    inline double tiltDb (double f, double toneDb) noexcept
+    {
+        const double pivot     = std::sqrt (20.0 * 20000.0);
+        const double halfSpanO = 0.5 * std::log2 (20000.0 / 20.0);
+        return toneDb * std::log2 (f / pivot) / halfSpanO;
+    }
 
     // Poids 1 dans la plage de travail, descente en cosinus sur 1 octave a l'exterieur.
     inline double rangeWeight (double f, double lo, double hi) noexcept
@@ -60,6 +69,14 @@ namespace nm
     inline Curves computeCurves (const std::vector<float>& avgPower, double sr, const Settings& s)
     {
         Curves c;
+
+        // Tilt "Tone" : s'applique a la correction finale, meme sans analyse
+        std::array<double, kGridSize> tilt {};
+        for (int i = 0; i < kGridSize; ++i)
+        {
+            tilt[(size_t) i] = tiltDb (gridFreq (i), s.toneDb);
+            c.correction[(size_t) i] = (float) tilt[(size_t) i];
+        }
 
         if ((int) avgPower.size() != kAnalysisBins || sr <= 0.0)
             return c;
@@ -81,7 +98,7 @@ namespace nm
         const double binHz = sr / (double) kAnalysisSize;
         const double nyq   = sr * 0.5;
         const double half  = std::pow (2.0, s.smoothingOct * 0.5);
-        const double slope = -3.0103 + s.toneDbPerOct;   // bruit rose + Tone
+        const double slope = -3.0103;                    // bruit rose pur : -3 dB/oct
 
         std::array<double, kGridSize> M {}, T {};
 
@@ -139,7 +156,7 @@ namespace nm
 
             c.measured[(size_t) i]   = (float) mN;
             c.target[(size_t) i]     = (float) tN;
-            c.correction[(size_t) i] = (float) (soft * w * s.amount);
+            c.correction[(size_t) i] = (float) (soft * w * s.amount + tilt[(size_t) i]);
         }
 
         c.valid = true;
