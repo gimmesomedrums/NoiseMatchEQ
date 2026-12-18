@@ -10,15 +10,15 @@
 
 namespace nm
 {
-    constexpr int kAnalysisOrder = 13;                         // FFT d'analyse : 8192 points
+    constexpr int kAnalysisOrder = 14;                         // FFT d'analyse : 16384 points (~2,9 Hz a 48 kHz)
     constexpr int kAnalysisSize  = 1 << kAnalysisOrder;
     constexpr int kAnalysisBins  = kAnalysisSize / 2 + 1;
 
-    constexpr int kIRSize         = 4096;                      // longueur du filtre a phase minimale
-    constexpr int kMinPhaseOrder  = 15;                        // FFT de 32768 points pour le calcul du cepstre
+    constexpr int kIRSize         = 8192;                      // longueur du filtre a phase minimale
+    constexpr int kMinPhaseOrder  = 16;                        // FFT de 65536 points pour le calcul du cepstre
 
-    constexpr int   kGridPerOctave = 24;
-    constexpr int   kGridSize      = 240;                      // 10 octaves : 20 Hz -> ~19,7 kHz
+    constexpr int   kGridPerOctave = 48;
+    constexpr int   kGridSize      = 480;                      // 10 octaves : 20 Hz -> ~19,8 kHz
     constexpr float kGridFMin      = 20.0f;
 
     inline double gridFreq (int i) noexcept
@@ -110,8 +110,10 @@ namespace nm
             const double kLoF = fc / half / binHz;
             const double kHiF = fc * half / binHz;
 
-            int lo = std::max (1, (int) std::floor (kLoF));
-            int hi = std::min (kAnalysisBins - 1, (int) std::ceil (kHiF));
+            // fenetre d'au moins 3 bins (utile dans les graves quand le lissage est plus fin qu'un bin)
+            const int centre = (int) std::lround (0.5 * (kLoF + kHiF));
+            int lo = std::max (1, std::min ((int) std::floor (kLoF), centre - 1));
+            int hi = std::min (kAnalysisBins - 1, std::max ((int) std::ceil (kHiF), centre + 1));
             if (hi < lo) hi = lo;
 
             const double sum = prefix[(size_t) hi] - prefix[(size_t) (lo - 1)];
@@ -142,6 +144,23 @@ namespace nm
         meanM /= (double) count;
         meanT /= (double) count;
 
+        // Centrage d'AFFICHAGE des courbes mesuree / cible : bande fixe (independante de la plage de travail),
+        // pour que ces deux courbes ne bougent pas quand on change Plage min / Plage max.
+        double dispM = 0.0, dispT = 0.0;
+        int dispCount = 0;
+        for (int i = 0; i < kGridSize; ++i)
+        {
+            const double f = gridFreq (i);
+            if (f >= 40.0 && f <= 16000.0)
+            {
+                dispM += M[(size_t) i];
+                dispT += T[(size_t) i];
+                ++dispCount;
+            }
+        }
+        dispM /= (double) std::max (1, dispCount);
+        dispT /= (double) std::max (1, dispCount);
+
         const double maxG = std::max (0.5, s.maxGainDb);
 
         for (int i = 0; i < kGridSize; ++i)
@@ -154,8 +173,8 @@ namespace nm
             const double soft = maxG * std::tanh (d / maxG);    // ecretage doux
             const double w    = rangeWeight (f, s.rangeLoHz, s.rangeHiHz);
 
-            c.measured[(size_t) i]   = (float) mN;
-            c.target[(size_t) i]     = (float) tN;
+            c.measured[(size_t) i]   = (float) (M[(size_t) i] - dispM);
+            c.target[(size_t) i]     = (float) (T[(size_t) i] - dispT);
             c.correction[(size_t) i] = (float) (soft * w * s.amount + tilt[(size_t) i]);
         }
 

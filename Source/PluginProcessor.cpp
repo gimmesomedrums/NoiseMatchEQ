@@ -15,7 +15,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout NoiseMatchEQAudioProcessor::
     AudioProcessorValueTreeState::ParameterLayout layout;
 
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "smoothing", 1 }, "Lissage",
-                    StringArray { "1/6 oct", "1/3 oct", "1/2 oct", "1 oct" }, 1));
+                    StringArray { "1/48 oct", "1/24 oct", "1/12 oct", "1/6 oct", "1/3 oct", "1/2 oct", "1 oct" }, 4));
 
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "amount", 1 }, "Intensite",
                     NormalisableRange<float> (0.0f, 100.0f, 1.0f), 100.0f, Attr().withLabel ("%")));
@@ -136,8 +136,8 @@ nm::Settings NoiseMatchEQAudioProcessor::readSettings() const
     nm::Settings s;
     s.toneDb = get ("tone");
 
-    static const double smoothing[] = { 1.0 / 6.0, 1.0 / 3.0, 1.0 / 2.0, 1.0 };
-    s.smoothingOct = smoothing[juce::jlimit (0, 3, (int) std::lround (get ("smoothing")))];
+    static const double smoothing[] = { 1.0 / 48.0, 1.0 / 24.0, 1.0 / 12.0, 1.0 / 6.0, 1.0 / 3.0, 1.0 / 2.0, 1.0 };
+    s.smoothingOct = smoothing[juce::jlimit (0, 6, (int) std::lround (get ("smoothing")))];
 
     s.amount     = get ("amount") / 100.0;
     s.maxGainDb  = get ("maxgain");
