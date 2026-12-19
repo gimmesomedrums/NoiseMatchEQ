@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "RetroUI.h"
 
 class NoiseMatchEQAudioProcessorEditor : public juce::AudioProcessorEditor,
                                          private juce::Timer
@@ -9,37 +10,30 @@ public:
     explicit NoiseMatchEQAudioProcessorEditor (NoiseMatchEQAudioProcessor&);
     ~NoiseMatchEQAudioProcessorEditor() override;
 
-    void paint (juce::Graphics&) override;
     void resized() override;
 
 private:
     void timerCallback() override;
-    void drawGrid (juce::Graphics&, juce::Rectangle<float> area, float range, float step);
-    void drawCurve (juce::Graphics&, juce::Rectangle<float> area, float range,
-                    const std::array<float, nm::kGridSize>& data,
-                    juce::Colour colour, float thickness, bool fillToZero);
+    void setupKnob (juce::Slider& s, juce::Label& l, const juce::String& text);
 
     NoiseMatchEQAudioProcessor& proc;
-    juce::LookAndFeel_V4 laf;
+    retro::RetroLookAndFeel laf;
+
+    retro::BackgroundComponent background;
+    retro::PlotComponent plot;
+    retro::FlavourSelector flavourSel;
+    retro::ScoopSelector scoopSel;
 
     juce::TextButton learnButton, resetButton, autoGainButton;
     juce::Label statusLabel, hintLabel;
 
-    juce::ComboBox referenceBox, smoothingBox;
-    juce::Slider toneSlider, amountSlider, rangeLoSlider, rangeHiSlider, outputSlider;
-    juce::Label toneLabel, referenceLabel, smoothingLabel, amountLabel,
-                rangeLoLabel, rangeHiLabel, outputLabel;
+    juce::Slider amountSlider, rangeLoSlider, rangeHiSlider, toneSlider, outputSlider;
+    juce::Label amountLabel, rangeLoLabel, rangeHiLabel, toneLabel, outputLabel;
 
     using SliderAtt = juce::AudioProcessorValueTreeState::SliderAttachment;
-    using ComboAtt  = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
     using ButtonAtt = juce::AudioProcessorValueTreeState::ButtonAttachment;
+    std::unique_ptr<SliderAtt> amountAtt, rangeLoAtt, rangeHiAtt, toneAtt, outputAtt;
     std::unique_ptr<ButtonAtt> autoGainAtt;
-    std::unique_ptr<ComboAtt> referenceAtt, smoothingAtt;
-    std::unique_ptr<SliderAtt> toneAtt, amountAtt, rangeLoAtt, rangeHiAtt, outputAtt;
-
-    juce::Rectangle<float> panel;
-    nm::Curves curves;
-    bool wasLearning = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (NoiseMatchEQAudioProcessorEditor)
 };
