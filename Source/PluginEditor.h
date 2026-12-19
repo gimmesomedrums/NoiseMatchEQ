@@ -25,16 +25,16 @@ private:
     juce::TextButton learnButton, resetButton, autoGainButton;
     juce::Label statusLabel, hintLabel;
 
-    juce::ComboBox smoothingBox;
+    juce::ComboBox referenceBox, smoothingBox;
     juce::Slider toneSlider, amountSlider, rangeLoSlider, rangeHiSlider, outputSlider;
-    juce::Label toneLabel, smoothingLabel, amountLabel,
+    juce::Label toneLabel, referenceLabel, smoothingLabel, amountLabel,
                 rangeLoLabel, rangeHiLabel, outputLabel;
 
     using SliderAtt = juce::AudioProcessorValueTreeState::SliderAttachment;
     using ComboAtt  = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
     using ButtonAtt = juce::AudioProcessorValueTreeState::ButtonAttachment;
     std::unique_ptr<ButtonAtt> autoGainAtt;
-    std::unique_ptr<ComboAtt> smoothingAtt;
+    std::unique_ptr<ComboAtt> referenceAtt, smoothingAtt;
     std::unique_ptr<SliderAtt> toneAtt, amountAtt, rangeLoAtt, rangeHiAtt, outputAtt;
 
     juce::Rectangle<float> panel;

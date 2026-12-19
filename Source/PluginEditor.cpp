@@ -9,7 +9,9 @@ namespace
     const juce::Colour kGridCol { 0xff2f3541 };
     const juce::Colour kText    { 0xffc9d1d9 };
     const juce::Colour kMeasure { 0xff6cb6ff };
-    const juce::Colour kTarget  { 0xffff6ec7 };   // rose (pink noise)
+    const juce::Colour kTarget  { 0xffff6ec7 };   // fraise : pink noise
+    const juce::Colour kVanilla { 0xfff6e3a1 };   // vanille : white noise
+    const juce::Colour kChoco   { 0xffb5773f };   // chocolat : brown noise
     const juce::Colour kCorrect { 0xff56d364 };
 
     float xForFreq (juce::Rectangle<float> r, double f)
@@ -74,9 +76,18 @@ NoiseMatchEQAudioProcessorEditor::NoiseMatchEQAudioProcessorEditor (NoiseMatchEQ
         smoothingBox.addItemList (sm->choices, 1);
     addAndMakeVisible (smoothingBox);
 
+    if (auto* rf = dynamic_cast<juce::AudioParameterChoice*> (proc.apvts.getParameter ("reference")))
+        referenceBox.addItemList (rf->choices, 1);
+    addAndMakeVisible (referenceBox);
+
+    referenceLabel.setJustificationType (juce::Justification::centred);
+    referenceLabel.setColour (juce::Label::textColourId, kText);
+    referenceLabel.setText (T ("Saveur"), juce::dontSendNotification);
+    addAndMakeVisible (referenceLabel);
+
     smoothingLabel.setJustificationType (juce::Justification::centred);
     smoothingLabel.setColour (juce::Label::textColourId, kText);
-    smoothingLabel.setText (T ("Lissage"), juce::dontSendNotification);
+    smoothingLabel.setText (T ("Cuillère"), juce::dontSendNotification);
     addAndMakeVisible (smoothingLabel);
 
     // Potards
@@ -87,6 +98,7 @@ NoiseMatchEQAudioProcessorEditor::NoiseMatchEQAudioProcessorEditor (NoiseMatchEQ
     setupKnob (*this, outputSlider,  outputLabel,  T ("Sortie"));
 
     auto& a = proc.apvts;
+    referenceAtt = std::make_unique<ComboAtt>  (a, "reference", referenceBox);
     smoothingAtt = std::make_unique<ComboAtt>  (a, "smoothing", smoothingBox);
     toneAtt      = std::make_unique<SliderAtt> (a, "tone",      toneSlider);
     amountAtt    = std::make_unique<SliderAtt> (a, "amount",    amountSlider);
@@ -132,11 +144,15 @@ void NoiseMatchEQAudioProcessorEditor::resized()
 
     r.removeFromTop (12);
 
-    const int cellW = r.getWidth() / 6;
+    const int comboW = 150;                                   // les deux menus sont plus larges que les potards
+    const int knobW  = (r.getWidth() - 2 * comboW) / 5;
     auto row = r;
-    auto cell = [&]() { return row.removeFromLeft (cellW); };
+    auto cell = [&]() { return row.removeFromLeft (knobW); };
 
-    {   auto c = cell();                                                   // Lissage
+    {   auto c = row.removeFromLeft (comboW);                              // Saveur (référence)
+        referenceLabel.setBounds (c.removeFromTop (20));
+        referenceBox.setBounds (c.removeFromTop (28).reduced (8, 0)); }
+    {   auto c = row.removeFromLeft (comboW);                              // Cuillère (lissage)
         smoothingLabel.setBounds (c.removeFromTop (20));
         smoothingBox.setBounds (c.removeFromTop (28).reduced (8, 0)); }
     {   auto c = cell(); amountLabel.setBounds (c.removeFromTop (20));  amountSlider.setBounds (c); }
@@ -242,6 +258,11 @@ void NoiseMatchEQAudioProcessorEditor::paint (juce::Graphics& g)
     g.setFont (juce::FontOptions (22.0f, juce::Font::bold));
     g.drawText ("Noise Match EQ", 16, 14, 300, 30, juce::Justification::centredLeft);
 
+    // Saveur choisie -> couleur et nom de la reference
+    const int refIndex = juce::jlimit (0, 2, (int) std::lround (proc.apvts.getRawParameterValue ("reference")->load()));
+    const juce::Colour refColour = refIndex == 1 ? kVanilla : (refIndex == 2 ? kChoco : kTarget);
+    const juce::String refName   = refIndex == 1 ? "white noise" : (refIndex == 2 ? "brown noise" : "pink noise");
+
     // Une seule vue : spectre mesuré, référence (pink noise + Tone) et courbe de correction
     // L'echelle ne depend que du spectre mesure, de la cible et de leur ecart (correction miroir a 100 %) :
     // elle ne bouge pas quand on regle la plage, le pourcentage ou Tone.
@@ -261,13 +282,13 @@ void NoiseMatchEQAudioProcessorEditor::paint (juce::Graphics& g)
     // Légende
     const int ly = (int) panel.getY() + 4;
     g.setColour (kMeasure);  g.drawText (T ("● mesuré"),                 (int) panel.getRight() - 330, ly, 80,  14, juce::Justification::right);
-    g.setColour (kTarget);   g.drawText (T ("● référence (pink noise)"), (int) panel.getRight() - 245, ly, 150, 14, juce::Justification::right);
+    g.setColour (refColour); g.drawText (T ("● référence (") + refName + ")",     (int) panel.getRight() - 265, ly, 170, 14, juce::Justification::right);
     g.setColour (kCorrect);  g.drawText (T ("● correction"),             (int) panel.getRight() - 92,  ly, 86,  14, juce::Justification::right);
 
     if (curves.valid)
     {
         drawCurve (g, panel, range, curves.measured,   kMeasure, 2.0f, false);
-        drawCurve (g, panel, range, curves.target,     kTarget,  2.0f, false);
+        drawCurve (g, panel, range, curves.target,     refColour, 2.0f, false);
     }
 
     drawCurve (g, panel, range, curves.correction, kCorrect, 3.0f, true);

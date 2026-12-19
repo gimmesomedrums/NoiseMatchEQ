@@ -3,7 +3,7 @@
 
 namespace
 {
-    const char* const kRecomputeIDs[] = { "tone", "smoothing", "amount", "rangelo", "rangehi" };
+    const char* const kRecomputeIDs[] = { "reference", "tone", "smoothing", "amount", "rangelo", "rangehi" };
 }
 
 //==============================================================================
@@ -14,8 +14,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout NoiseMatchEQAudioProcessor::
 
     AudioProcessorValueTreeState::ParameterLayout layout;
 
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "reference", 1 }, "Reference",
+                    StringArray { "Fraise (Pink)", "Vanille (White)", "Chocolat (Brown)" }, 0));
+
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "smoothing", 1 }, "Lissage",
-                    StringArray { "1/6 oct", "1/3 oct", "1/2 oct", "1 oct" }, 1));
+                    StringArray { "Petite (1/6 oct)", "Moyenne (1/3 oct)", "Grosse (1/2 oct)" }, 1));
 
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "amount", 1 }, "Correction",
                     NormalisableRange<float> (0.0f, 100.0f, 1.0f), 100.0f, Attr().withLabel ("%")));
@@ -137,10 +140,11 @@ nm::Settings NoiseMatchEQAudioProcessor::readSettings() const
     auto get = [this] (const char* id) { return (double) apvts.getRawParameterValue (id)->load(); };
 
     nm::Settings s;
+    s.reference = juce::jlimit (0, 2, (int) std::lround (get ("reference")));
     s.toneDb = get ("tone");
 
-    static const double smoothing[] = { 1.0 / 6.0, 1.0 / 3.0, 1.0 / 2.0, 1.0 };
-    s.smoothingOct = smoothing[juce::jlimit (0, 3, (int) std::lround (get ("smoothing")))];
+    static const double smoothing[] = { 1.0 / 6.0, 1.0 / 3.0, 1.0 / 2.0 };
+    s.smoothingOct = smoothing[juce::jlimit (0, 2, (int) std::lround (get ("smoothing")))];
 
     s.amount     = get ("amount") / 100.0;
     s.rangeLoHz  = get ("rangelo");

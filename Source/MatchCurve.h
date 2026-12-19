@@ -30,6 +30,7 @@ namespace nm
 
     struct Settings
     {
+        int    reference = 0;           // 0 = pink noise (fraise), 1 = white noise (vanille), 2 = brown noise (chocolat)
         double toneDb = 0.0;            // tilt applique APRES le calcul : +toneDb a 20 kHz, -toneDb a 20 Hz
         double smoothingOct = 1.0 / 3.0;
         double amount       = 1.0;      // 0..1
@@ -193,7 +194,8 @@ namespace nm
         const double binHz = sr / (double) kAnalysisSize;
         const double nyq   = sr * 0.5;
         const double half  = std::pow (2.0, s.smoothingOct * 0.5);
-        const double slope = -3.0103;                    // bruit rose pur : -3 dB/oct
+        // Pente de la densite spectrale de puissance de la reference : pink -3 dB/oct, white 0, brown -6 dB/oct
+        const double slope = s.reference == 1 ? 0.0 : (s.reference == 2 ? -6.0206 : -3.0103);
 
         std::array<double, kGridSize> M {}, T {};
 
