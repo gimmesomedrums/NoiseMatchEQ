@@ -22,18 +22,20 @@ private:
     NoiseMatchEQAudioProcessor& proc;
     juce::LookAndFeel_V4 laf;
 
-    juce::TextButton learnButton, resetButton;
+    juce::TextButton learnButton, resetButton, autoGainButton;
     juce::Label statusLabel, hintLabel;
 
     juce::ComboBox smoothingBox;
-    juce::Slider toneSlider, amountSlider, maxGainSlider, rangeLoSlider, rangeHiSlider, outputSlider;
+    juce::Slider toneSlider, amountSlider, rangeLoSlider, rangeHiSlider, outputSlider;
     juce::Label toneLabel, smoothingLabel, amountLabel,
-                maxGainLabel, rangeLoLabel, rangeHiLabel, outputLabel;
+                rangeLoLabel, rangeHiLabel, outputLabel;
 
     using SliderAtt = juce::AudioProcessorValueTreeState::SliderAttachment;
     using ComboAtt  = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
+    using ButtonAtt = juce::AudioProcessorValueTreeState::ButtonAttachment;
+    std::unique_ptr<ButtonAtt> autoGainAtt;
     std::unique_ptr<ComboAtt> smoothingAtt;
-    std::unique_ptr<SliderAtt> toneAtt, amountAtt, maxGainAtt, rangeLoAtt, rangeHiAtt, outputAtt;
+    std::unique_ptr<SliderAtt> toneAtt, amountAtt, rangeLoAtt, rangeHiAtt, outputAtt;
 
     juce::Rectangle<float> panel;
     nm::Curves curves;

@@ -3,6 +3,7 @@
 #include <juce_dsp/juce_dsp.h>
 #include <array>
 #include <cmath>
+#include <complex>
 #include <vector>
 
 // Coeur du Match EQ : calcul de la courbe de correction et du filtre FIR a phase lineaire.
@@ -10,16 +11,17 @@
 
 namespace nm
 {
-    constexpr int kAnalysisOrder = 14;                         // FFT d'analyse : 16384 points (~2,9 Hz a 48 kHz)
+    constexpr int kAnalysisOrder = 13;                         // FFT d'analyse : 8192 points
     constexpr int kAnalysisSize  = 1 << kAnalysisOrder;
     constexpr int kAnalysisBins  = kAnalysisSize / 2 + 1;
 
-    constexpr int kIRSize         = 8192;                      // longueur du filtre a phase minimale
-    constexpr int kMinPhaseOrder  = 16;                        // FFT de 65536 points pour le calcul du cepstre
+    constexpr int kIRSize         = 4096;                      // longueur du filtre a phase minimale
+    constexpr int kMinPhaseOrder  = 15;                        // FFT de 32768 points pour le calcul du cepstre
 
-    constexpr int   kGridPerOctave = 48;
-    constexpr int   kGridSize      = 480;                      // 10 octaves : 20 Hz -> ~19,8 kHz
+    constexpr int   kGridPerOctave = 24;
+    constexpr int   kGridSize      = 240;                      // 10 octaves : 20 Hz -> ~19,7 kHz
     constexpr float kGridFMin      = 20.0f;
+
 
     inline double gridFreq (int i) noexcept
     {
@@ -31,7 +33,6 @@ namespace nm
         double toneDb = 0.0;            // tilt applique APRES le calcul : +toneDb a 20 kHz, -toneDb a 20 Hz
         double smoothingOct = 1.0 / 3.0;
         double amount       = 1.0;      // 0..1
-        double maxGainDb    = 12.0;
         double rangeLoHz    = 30.0;
         double rangeHiHz    = 16000.0;
     };
@@ -41,8 +42,96 @@ namespace nm
         std::array<float, kGridSize> measured {};     // dB, centre sur la plage de travail
         std::array<float, kGridSize> target {};       // dB, centre sur la plage de travail
         std::array<float, kGridSize> correction {};   // dB, courbe d'EQ finale
+        double autoGainDb = 0.0;                      // compensation de niveau (dB) pour garder le meme volume percu
         bool valid = false;
     };
+
+    // Correction (dB) a une frequence quelconque, interpolee sur la grille log
+    inline double dbAtFreq (const std::array<float, kGridSize>& corrDb, double f)
+    {
+        const double f0    = gridFreq (0);
+        const double fLast = gridFreq (kGridSize - 1);
+
+        if (f <= f0)                          // retombe vers 0 dB a 0 Hz
+        {
+            const double r = f / f0;
+            return (double) corrDb[0] * r * r;
+        }
+        if (f >= fLast)
+            return (double) corrDb[(size_t) (kGridSize - 1)];
+
+        const double pos  = std::log2 (f / f0) * (double) kGridPerOctave;
+        const int    i0   = juce::jlimit (0, kGridSize - 2, (int) std::floor (pos));
+        const double frac = pos - (double) i0;
+        return (double) corrDb[(size_t) i0] * (1.0 - frac) + (double) corrDb[(size_t) (i0 + 1)] * frac;
+    }
+
+    // --- Auto-Gain : compensation de loudness (ponderation K, norme BS.1770) -------------------------------
+    struct Biquad { double b0, b1, b2, a1, a2; };
+
+    inline Biquad kShelf (double fs)
+    {
+        const double G = 3.999843853973347, Q = 0.7071752369554196, fc = 1681.9744509555319;
+        const double K  = std::tan (juce::MathConstants<double>::pi * fc / fs);
+        const double Vh = std::pow (10.0, G / 20.0);
+        const double Vb = std::pow (Vh, 0.4996667741545416);
+        const double a0 = 1.0 + K / Q + K * K;
+        return { (Vh + Vb * K / Q + K * K) / a0, 2.0 * (K * K - Vh) / a0, (Vh - Vb * K / Q + K * K) / a0,
+                 2.0 * (K * K - 1.0) / a0, (1.0 - K / Q + K * K) / a0 };
+    }
+
+    inline Biquad kHighPass (double fs)
+    {
+        const double Q = 0.5003270373253953, fc = 38.13547087613982;
+        const double K = std::tan (juce::MathConstants<double>::pi * fc / fs);
+        const double d = 1.0 + K / Q + K * K;
+        return { 1.0, -2.0, 1.0, 2.0 * (K * K - 1.0) / d, (1.0 - K / Q + K * K) / d };
+    }
+
+    inline double biquadPower (const Biquad& q, double f, double fs)
+    {
+        const std::complex<double> z1 = std::polar (1.0, -2.0 * juce::MathConstants<double>::pi * f / fs);
+        const std::complex<double> z2 = z1 * z1;
+        return std::norm (q.b0 + q.b1 * z1 + q.b2 * z2) / std::norm (1.0 + q.a1 * z1 + q.a2 * z2);
+    }
+
+    // Gain (dB) a AJOUTER pour que le niveau percu apres correction soit le meme qu'avant.
+    // On pondere le gain de la correction par le spectre de puissance du signal appris (K-weighted).
+    // Sans analyse, on suppose un spectre de bruit rose.
+    inline double computeAutoGainDb (const std::array<float, kGridSize>& corr, const std::vector<float>& avgPower, double sr)
+    {
+        if (sr <= 0.0)
+            return 0.0;
+
+        double total = 0.0;
+        const bool useMeasured = (int) avgPower.size() == kAnalysisBins;
+        if (useMeasured)
+            for (float p : avgPower) total += (double) p;
+
+        const bool measured = useMeasured && total > 1.0e-12;
+
+        const Biquad shelf = kShelf (sr), hp = kHighPass (sr);
+        const double binHz = sr / (double) kAnalysisSize;
+
+        double num = 0.0, den = 0.0;
+        for (int k = 1; k < kAnalysisBins; ++k)
+        {
+            const double f = (double) k * binHz;
+            if (f < 20.0 || f > 20000.0)
+                continue;
+
+            const double p = measured ? (double) avgPower[(size_t) k] : 1.0 / f;
+            const double w = p * biquadPower (shelf, f, sr) * biquadPower (hp, f, sr);
+
+            num += w * std::pow (10.0, dbAtFreq (corr, f) / 10.0);
+            den += w;
+        }
+
+        if (! (den > 0.0) || ! (num > 0.0))
+            return 0.0;
+
+        return juce::jlimit (-24.0, 24.0, -10.0 * std::log10 (num / den));
+    }
 
     // Tilt classique : pivot au centre geometrique de 20 Hz - 20 kHz (~632 Hz),
     // +toneDb a 20 kHz et -toneDb a 20 Hz, pente constante en dB/octave entre les deux.
@@ -79,12 +168,18 @@ namespace nm
         }
 
         if ((int) avgPower.size() != kAnalysisBins || sr <= 0.0)
+        {
+            c.autoGainDb = computeAutoGainDb (c.correction, {}, sr);
             return c;
+        }
 
         double total = 0.0;
         for (float p : avgPower) total += (double) p;
         if (! (total > 1.0e-12))
+        {
+            c.autoGainDb = computeAutoGainDb (c.correction, {}, sr);
             return c;
+        }
 
         // Sommes cumulees pour moyenner vite sur une fenetre de 1/N d'octave
         std::vector<double> prefix ((size_t) kAnalysisBins);
@@ -161,7 +256,6 @@ namespace nm
         dispM /= (double) std::max (1, dispCount);
         dispT /= (double) std::max (1, dispCount);
 
-        const double maxG = std::max (0.5, s.maxGainDb);
 
         for (int i = 0; i < kGridSize; ++i)
         {
@@ -170,14 +264,15 @@ namespace nm
             const double tN = T[(size_t) i] - meanT;
             const double d  = tN - mN;
 
-            const double soft = maxG * std::tanh (d / maxG);    // ecretage doux
+            // Correction "miroir" exacte : pas d'ecretage, seulement le pourcentage (amount) et la plage de travail
             const double w    = rangeWeight (f, s.rangeLoHz, s.rangeHiHz);
 
             c.measured[(size_t) i]   = (float) (M[(size_t) i] - dispM);
             c.target[(size_t) i]     = (float) (T[(size_t) i] - dispT);
-            c.correction[(size_t) i] = (float) (soft * w * s.amount + tilt[(size_t) i]);
+            c.correction[(size_t) i] = (float) (d * w * s.amount + tilt[(size_t) i]);
         }
 
+        c.autoGainDb = computeAutoGainDb (c.correction, avgPower, sr);
         c.valid = true;
         return c;
     }
@@ -187,26 +282,6 @@ namespace nm
     {
         ir.assign ((size_t) kIRSize, 0.0f);
         ir[0] = 1.0f;
-    }
-
-    // Correction (dB) a une frequence quelconque, interpolee sur la grille log
-    inline double dbAtFreq (const std::array<float, kGridSize>& corrDb, double f)
-    {
-        const double f0    = gridFreq (0);
-        const double fLast = gridFreq (kGridSize - 1);
-
-        if (f <= f0)                          // retombe vers 0 dB a 0 Hz
-        {
-            const double r = f / f0;
-            return (double) corrDb[0] * r * r;
-        }
-        if (f >= fLast)
-            return (double) corrDb[(size_t) (kGridSize - 1)];
-
-        const double pos  = std::log2 (f / f0) * (double) kGridPerOctave;
-        const int    i0   = juce::jlimit (0, kGridSize - 2, (int) std::floor (pos));
-        const double frac = pos - (double) i0;
-        return (double) corrDb[(size_t) i0] * (1.0 - frac) + (double) corrDb[(size_t) (i0 + 1)] * frac;
     }
 
     // Facteur de normalisation de la FFT inverse complexe (selon le moteur FFT utilise)

@@ -81,8 +81,7 @@ NoiseMatchEQAudioProcessorEditor::NoiseMatchEQAudioProcessorEditor (NoiseMatchEQ
 
     // Potards
     setupKnob (*this, toneSlider,    toneLabel,    T ("Tone"));
-    setupKnob (*this, amountSlider,  amountLabel,  T ("Intensité"));
-    setupKnob (*this, maxGainSlider, maxGainLabel, T ("Gain max"));
+    setupKnob (*this, amountSlider,  amountLabel,  T ("Correction"));
     setupKnob (*this, rangeLoSlider, rangeLoLabel, T ("Plage min"));
     setupKnob (*this, rangeHiSlider, rangeHiLabel, T ("Plage max"));
     setupKnob (*this, outputSlider,  outputLabel,  T ("Sortie"));
@@ -91,10 +90,15 @@ NoiseMatchEQAudioProcessorEditor::NoiseMatchEQAudioProcessorEditor (NoiseMatchEQ
     smoothingAtt = std::make_unique<ComboAtt>  (a, "smoothing", smoothingBox);
     toneAtt      = std::make_unique<SliderAtt> (a, "tone",      toneSlider);
     amountAtt    = std::make_unique<SliderAtt> (a, "amount",    amountSlider);
-    maxGainAtt   = std::make_unique<SliderAtt> (a, "maxgain",   maxGainSlider);
     rangeLoAtt   = std::make_unique<SliderAtt> (a, "rangelo",   rangeLoSlider);
     rangeHiAtt   = std::make_unique<SliderAtt> (a, "rangehi",   rangeHiSlider);
     outputAtt    = std::make_unique<SliderAtt> (a, "output",    outputSlider);
+
+    autoGainButton.setButtonText ("Auto-Gain");
+    autoGainButton.setClickingTogglesState (true);
+    autoGainButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff2e7d4f));
+    addAndMakeVisible (autoGainButton);
+    autoGainAtt = std::make_unique<ButtonAtt> (a, "autogain", autoGainButton);
 
     setSize (880, 640);
     setResizable (false, false);
@@ -128,7 +132,7 @@ void NoiseMatchEQAudioProcessorEditor::resized()
 
     r.removeFromTop (12);
 
-    const int cellW = r.getWidth() / 7;
+    const int cellW = r.getWidth() / 6;
     auto row = r;
     auto cell = [&]() { return row.removeFromLeft (cellW); };
 
@@ -136,11 +140,13 @@ void NoiseMatchEQAudioProcessorEditor::resized()
         smoothingLabel.setBounds (c.removeFromTop (20));
         smoothingBox.setBounds (c.removeFromTop (28).reduced (8, 0)); }
     {   auto c = cell(); amountLabel.setBounds (c.removeFromTop (20));  amountSlider.setBounds (c); }
-    {   auto c = cell(); maxGainLabel.setBounds (c.removeFromTop (20)); maxGainSlider.setBounds (c); }
     {   auto c = cell(); rangeLoLabel.setBounds (c.removeFromTop (20)); rangeLoSlider.setBounds (c); }
     {   auto c = cell(); rangeHiLabel.setBounds (c.removeFromTop (20)); rangeHiSlider.setBounds (c); }
     {   auto c = cell(); toneLabel.setBounds (c.removeFromTop (20));    toneSlider.setBounds (c); }
-    {   auto c = cell(); outputLabel.setBounds (c.removeFromTop (20)); outputSlider.setBounds (c); }
+    {   auto c = cell();                                                   // Sortie + Auto-Gain
+        outputLabel.setBounds (c.removeFromTop (20));
+        autoGainButton.setBounds (c.removeFromBottom (26).reduced (6, 0));
+        outputSlider.setBounds (c); }
 }
 
 void NoiseMatchEQAudioProcessorEditor::timerCallback()
@@ -162,6 +168,12 @@ void NoiseMatchEQAudioProcessorEditor::timerCallback()
     statusLabel.setText (status, juce::dontSendNotification);
 
     wasLearning = learning;
+
+    // Affiche la compensation appliquee quand Auto-Gain est actif
+    const float autoDb = proc.getAutoGainDb();
+    autoGainButton.setButtonText (autoGainButton.getToggleState()
+                                      ? "Auto-Gain  " + juce::String (autoDb >= 0.0f ? "+" : juce::String::fromUTF8 ("−")) + juce::String (std::abs (autoDb), 1) + " dB"
+                                      : juce::String ("Auto-Gain"));
     repaint (getLocalBounds());
 }
 
@@ -231,15 +243,15 @@ void NoiseMatchEQAudioProcessorEditor::paint (juce::Graphics& g)
     g.drawText ("Noise Match EQ", 16, 14, 300, 30, juce::Justification::centredLeft);
 
     // Une seule vue : spectre mesuré, référence (pink noise + Tone) et courbe de correction
+    // L'echelle ne depend que du spectre mesure, de la cible et de leur ecart (correction miroir a 100 %) :
+    // elle ne bouge pas quand on regle la plage, le pourcentage ou Tone.
     float maxAbs = 0.0f;
-    for (int i = 0; i < nm::kGridSize; ++i)
-    {
-        maxAbs = std::max (maxAbs, std::abs (curves.correction[(size_t) i]));
-        if (curves.valid)
-            maxAbs = std::max ({ maxAbs, std::abs (curves.measured[(size_t) i]), std::abs (curves.target[(size_t) i]) });
-    }
+    if (curves.valid)
+        for (int i = 0; i < nm::kGridSize; ++i)
+            maxAbs = std::max ({ maxAbs, std::abs (curves.measured[(size_t) i]), std::abs (curves.target[(size_t) i]),
+                                         std::abs (curves.target[(size_t) i] - curves.measured[(size_t) i]) });
 
-    const float range = juce::jlimit (12.0f, 60.0f, std::ceil (maxAbs / 6.0f) * 6.0f);
+    const float range = juce::jlimit (24.0f, 60.0f, std::ceil (maxAbs / 6.0f) * 6.0f);
     drawGrid (g, panel, range, range >= 36.0f ? 12.0f : 6.0f);
 
     g.setFont (juce::FontOptions (12.0f));

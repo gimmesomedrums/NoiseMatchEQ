@@ -3,7 +3,7 @@
 
 namespace
 {
-    const char* const kRecomputeIDs[] = { "tone", "smoothing", "amount", "maxgain", "rangelo", "rangehi" };
+    const char* const kRecomputeIDs[] = { "tone", "smoothing", "amount", "rangelo", "rangehi" };
 }
 
 //==============================================================================
@@ -15,13 +15,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout NoiseMatchEQAudioProcessor::
     AudioProcessorValueTreeState::ParameterLayout layout;
 
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "smoothing", 1 }, "Lissage",
-                    StringArray { "1/48 oct", "1/24 oct", "1/12 oct", "1/6 oct", "1/3 oct", "1/2 oct", "1 oct" }, 4));
+                    StringArray { "1/6 oct", "1/3 oct", "1/2 oct", "1 oct" }, 1));
 
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "amount", 1 }, "Intensite",
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "amount", 1 }, "Correction",
                     NormalisableRange<float> (0.0f, 100.0f, 1.0f), 100.0f, Attr().withLabel ("%")));
-
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "maxgain", 1 }, "Gain max",
-                    NormalisableRange<float> (3.0f, 24.0f, 0.5f), 12.0f, Attr().withLabel ("dB")));
 
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "rangelo", 1 }, "Plage min",
                     NormalisableRange<float> (20.0f, 500.0f, 1.0f, 0.5f), 30.0f, Attr().withLabel ("Hz")));
@@ -31,6 +28,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout NoiseMatchEQAudioProcessor::
 
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "tone", 1 }, "Tone",
                     NormalisableRange<float> (-6.0f, 6.0f, 0.1f), 0.0f, Attr().withLabel ("dB")));
+
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "autogain", 1 }, "Auto-Gain", false));
 
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "output", 1 }, "Sortie",
                     NormalisableRange<float> (-12.0f, 12.0f, 0.1f), 0.0f, Attr().withLabel ("dB")));
@@ -46,6 +45,7 @@ NoiseMatchEQAudioProcessor::NoiseMatchEQAudioProcessor()
       apvts (*this, nullptr, "PARAMS", createLayout())
 {
     pOutput = apvts.getRawParameterValue ("output");
+    pAuto   = apvts.getRawParameterValue ("autogain");
 
     for (auto* id : kRecomputeIDs)
         apvts.addParameterListener (id, this);
@@ -100,8 +100,10 @@ void NoiseMatchEQAudioProcessor::prepareToPlay (double sampleRate, int samplesPe
 
     paramsDirty.store (false);
 
-    auto initial = buildFilter (refreshCurves());
+    const auto initialCurves = refreshCurves();
+    auto initial = buildFilter (initialCurves);
     keepAlive (initial);
+    autoGainApplied.store ((float) initialCurves.autoGainDb);
     convolver.prepare ((int) spec.numChannels, initial.get());
 }
 
@@ -124,7 +126,8 @@ void NoiseMatchEQAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     juce::dsp::AudioBlock<float> block (buffer);
     juce::dsp::ProcessContextReplacing<float> context (block);
 
-    outGain.setGainDecibels (pOutput->load());
+    const float autoDb = pAuto->load() > 0.5f ? autoGainApplied.load() : 0.0f;
+    outGain.setGainDecibels (pOutput->load() + autoDb);
     outGain.process (context);
 }
 
@@ -136,11 +139,10 @@ nm::Settings NoiseMatchEQAudioProcessor::readSettings() const
     nm::Settings s;
     s.toneDb = get ("tone");
 
-    static const double smoothing[] = { 1.0 / 48.0, 1.0 / 24.0, 1.0 / 12.0, 1.0 / 6.0, 1.0 / 3.0, 1.0 / 2.0, 1.0 };
-    s.smoothingOct = smoothing[juce::jlimit (0, 6, (int) std::lround (get ("smoothing")))];
+    static const double smoothing[] = { 1.0 / 6.0, 1.0 / 3.0, 1.0 / 2.0, 1.0 };
+    s.smoothingOct = smoothing[juce::jlimit (0, 3, (int) std::lround (get ("smoothing")))];
 
     s.amount     = get ("amount") / 100.0;
-    s.maxGainDb  = get ("maxgain");
     s.rangeLoHz  = get ("rangelo");
     s.rangeHiHz  = juce::jmax (get ("rangehi"), s.rangeLoHz * 2.0);
     return s;
@@ -233,6 +235,7 @@ void NoiseMatchEQAudioProcessor::publishFilter (const nm::Curves& c)
 
     auto f = buildFilter (c);
     keepAlive (f);
+    autoGainApplied.store ((float) c.autoGainDb);     // la compensation suit le filtre reellement applique
     convolver.submit (f.get());
 }
 

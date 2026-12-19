@@ -45,6 +45,7 @@ public:
     bool hasMeasurement() const;
     double getAnalysedSeconds() const noexcept { return analysedSeconds.load(); }
     nm::Curves getCurves() const;
+    float getAutoGainDb() const noexcept       { return autoGainApplied.load(); }   // compensation actuellement appliquee (si Auto-Gain actif)
 
     juce::AudioProcessorValueTreeState apvts;
 
@@ -85,6 +86,8 @@ private:
     nm::Curves curves;
 
     std::atomic<float>* pOutput    = nullptr;
+    std::atomic<float>* pAuto      = nullptr;
+    std::atomic<float>  autoGainApplied { 0.0f };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (NoiseMatchEQAudioProcessor)
 };
