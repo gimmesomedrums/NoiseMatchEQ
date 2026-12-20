@@ -23,16 +23,17 @@ private:
     retro::PlotComponent plot;
     retro::FlavourSelector flavourSel;
     retro::ScoopSelector scoopSel;
+    retro::SlopeSelector filterSlopeSel, outSlopeSel;
 
     juce::TextButton learnButton, resetButton, autoGainButton;
     juce::Label statusLabel, hintLabel;
 
-    juce::Slider amountSlider, rangeLoSlider, rangeHiSlider, toneSlider, outputSlider;
-    juce::Label amountLabel, rangeLoLabel, rangeHiLabel, toneLabel, outputLabel;
+    juce::Slider amountSlider, rangeLoSlider, rangeHiSlider, outLowSlider, outHighSlider, toneSlider, outputSlider;
+    juce::Label amountLabel, rangeLoLabel, rangeHiLabel, outLowLabel, outHighLabel, toneLabel, outputLabel;
 
     using SliderAtt = juce::AudioProcessorValueTreeState::SliderAttachment;
     using ButtonAtt = juce::AudioProcessorValueTreeState::ButtonAttachment;
-    std::unique_ptr<SliderAtt> amountAtt, rangeLoAtt, rangeHiAtt, toneAtt, outputAtt;
+    std::unique_ptr<SliderAtt> amountAtt, rangeLoAtt, rangeHiAtt, outLowAtt, outHighAtt, toneAtt, outputAtt;
     std::unique_ptr<ButtonAtt> autoGainAtt;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (NoiseMatchEQAudioProcessorEditor)

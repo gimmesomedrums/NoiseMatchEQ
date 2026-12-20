@@ -3,7 +3,7 @@
 
 namespace
 {
-    const char* const kRecomputeIDs[] = { "reference", "tone", "smoothing", "amount", "lowcut", "highcut" };
+    const char* const kRecomputeIDs[] = { "reference", "tone", "smoothing", "amount", "lowcut", "highcut", "cutslope", "outlowcut", "outhighcut", "outslope" };
 }
 
 //==============================================================================
@@ -23,17 +23,35 @@ juce::AudioProcessorValueTreeState::ParameterLayout NoiseMatchEQAudioProcessor::
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "amount", 1 }, "Correction",
                     NormalisableRange<float> (0.0f, 100.0f, 1.0f), 100.0f, Attr().withLabel ("%")));
 
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "lowcut", 1 }, "Low cut",
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "lowcut", 1 }, "Filter Low cut",
                     NormalisableRange<float> (20.0f, 500.0f, 1.0f, 0.5f), 20.0f,
                     Attr().withLabel ("Hz")
                           .withStringFromValueFunction ([] (float v, int) { return v <= 20.5f ? String ("Off") : String (roundToInt (v)); })
                           .withValueFromStringFunction ([] (const String& t) { return t.trim().startsWithIgnoreCase ("off") ? 20.0f : t.getFloatValue(); })));
 
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "highcut", 1 }, "High cut",
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "highcut", 1 }, "Filter High cut",
                     NormalisableRange<float> (2000.0f, 20000.0f, 10.0f, 0.6f), 20000.0f,
                     Attr().withLabel ("Hz")
                           .withStringFromValueFunction ([] (float v, int) { return v >= 19990.0f ? String ("Off") : String (roundToInt (v)); })
                           .withValueFromStringFunction ([] (const String& t) { return t.trim().startsWithIgnoreCase ("off") ? 20000.0f : t.getFloatValue(); })));
+
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "cutslope", 1 }, "Filter Slope",
+                    StringArray { "6 dB/oct", "12 dB/oct", "24 dB/oct" }, 1));
+
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "outlowcut", 1 }, "Out Low cut",
+                    NormalisableRange<float> (20.0f, 500.0f, 1.0f, 0.5f), 20.0f,
+                    Attr().withLabel ("Hz")
+                          .withStringFromValueFunction ([] (float v, int) { return v <= 20.5f ? String ("Off") : String (roundToInt (v)); })
+                          .withValueFromStringFunction ([] (const String& t) { return t.trim().startsWithIgnoreCase ("off") ? 20.0f : t.getFloatValue(); })));
+
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "outhighcut", 1 }, "Out High cut",
+                    NormalisableRange<float> (2000.0f, 20000.0f, 10.0f, 0.6f), 20000.0f,
+                    Attr().withLabel ("Hz")
+                          .withStringFromValueFunction ([] (float v, int) { return v >= 19990.0f ? String ("Off") : String (roundToInt (v)); })
+                          .withValueFromStringFunction ([] (const String& t) { return t.trim().startsWithIgnoreCase ("off") ? 20000.0f : t.getFloatValue(); })));
+
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "outslope", 1 }, "Out Slope",
+                    StringArray { "6 dB/oct", "12 dB/oct", "24 dB/oct" }, 1));
 
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "tone", 1 }, "Tone",
                     NormalisableRange<float> (-6.0f, 6.0f, 0.1f), 0.0f, Attr().withLabel ("dB")));
@@ -153,8 +171,16 @@ nm::Settings NoiseMatchEQAudioProcessor::readSettings() const
     s.smoothingOct = smoothing[juce::jlimit (0, 2, (int) std::lround (get ("smoothing")))];
 
     s.amount     = get ("amount") / 100.0;
+    static const double slopes[] = { 6.0, 12.0, 24.0 };
+    auto slopeOf = [&] (const char* id) { return slopes[juce::jlimit (0, 2, (int) std::lround (get (id)))]; };
+
     s.lowCutHz   = get ("lowcut");
     s.highCutHz  = get ("highcut");
+    s.cutSlopeDb = slopeOf ("cutslope");
+
+    s.outLowCutHz  = get ("outlowcut");
+    s.outHighCutHz = get ("outhighcut");
+    s.outSlopeDb   = slopeOf ("outslope");
     return s;
 }
 
@@ -220,12 +246,12 @@ std::shared_ptr<nm::Filter> NoiseMatchEQAudioProcessor::buildFilter (const nm::C
     std::vector<float> ir;
     const double sr = currentSR.load();
 
-    bool active = c.valid;
-    for (float v : c.correction)
+    bool active = c.valid || c.outCuts.active();
+    for (float v : c.shape)
         if (std::abs (v) > 0.001f) { active = true; break; }
 
     if (active && sr > 0.0)
-        nm::buildMinPhaseIR (c.correction, sr, minPhaseFft, minPhaseScale, ir);
+        nm::buildMinPhaseIR (c.shape, sr, minPhaseFft, minPhaseScale, ir, c.outCuts);
     else
         nm::buildIdentityIR (ir);
 
@@ -304,6 +330,8 @@ void NoiseMatchEQAudioProcessor::getStateInformation (juce::MemoryBlock& destDat
         }
     }
 
+    state.setProperty ("displayMask", displayMask.load(), nullptr);
+
     juce::MemoryOutputStream stream (destData, false);
     state.writeToStream (stream);
 }
@@ -334,6 +362,9 @@ void NoiseMatchEQAudioProcessor::setStateInformation (const void* data, int size
             }
         }
     }
+
+    displayMask.store ((int) tree.getProperty ("displayMask", 15) & 15);
+    tree.removeProperty ("displayMask", nullptr);
 
     tree.removeProperty ("measured", nullptr);
     tree.removeProperty ("measuredSR", nullptr);

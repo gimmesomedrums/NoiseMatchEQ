@@ -22,14 +22,19 @@ void NoiseMatchEQAudioProcessorEditor::setupKnob (juce::Slider& s, juce::Label& 
 NoiseMatchEQAudioProcessorEditor::NoiseMatchEQAudioProcessorEditor (NoiseMatchEQAudioProcessor& p)
     : AudioProcessorEditor (&p), proc (p),
       flavourSel (*p.apvts.getParameter ("reference")),
-      scoopSel (*p.apvts.getParameter ("smoothing"), p.apvts.getRawParameterValue ("reference"))
+      scoopSel (*p.apvts.getParameter ("smoothing"), p.apvts.getRawParameterValue ("reference")),
+      filterSlopeSel (*p.apvts.getParameter ("cutslope")),
+      outSlopeSel (*p.apvts.getParameter ("outslope"))
 {
     setLookAndFeel (&laf);
 
     addAndMakeVisible (background);
+    plot.setMaskPointer (&proc.displayMask);
     addAndMakeVisible (plot);
     addAndMakeVisible (flavourSel);
     addAndMakeVisible (scoopSel);
+    addAndMakeVisible (filterSlopeSel);
+    addAndMakeVisible (outSlopeSel);
 
     // Boutons
     learnButton.setButtonText (U ("Apprendre"));
@@ -71,6 +76,8 @@ NoiseMatchEQAudioProcessorEditor::NoiseMatchEQAudioProcessorEditor (NoiseMatchEQ
     setupKnob (amountSlider,  amountLabel,  U ("Correction"));
     setupKnob (rangeLoSlider, rangeLoLabel, U ("Low cut"));
     setupKnob (rangeHiSlider, rangeHiLabel, U ("High cut"));
+    setupKnob (outLowSlider,  outLowLabel,  U ("Low cut"));
+    setupKnob (outHighSlider, outHighLabel, U ("High cut"));
     setupKnob (toneSlider,    toneLabel,    U ("Tone"));
     setupKnob (outputSlider,  outputLabel,  U ("Sortie"));
 
@@ -78,6 +85,8 @@ NoiseMatchEQAudioProcessorEditor::NoiseMatchEQAudioProcessorEditor (NoiseMatchEQ
     amountAtt   = std::make_unique<SliderAtt> (a, "amount",  amountSlider);
     rangeLoAtt  = std::make_unique<SliderAtt> (a, "lowcut",  rangeLoSlider);
     rangeHiAtt  = std::make_unique<SliderAtt> (a, "highcut", rangeHiSlider);
+    outLowAtt   = std::make_unique<SliderAtt> (a, "outlowcut",  outLowSlider);
+    outHighAtt  = std::make_unique<SliderAtt> (a, "outhighcut", outHighSlider);
     toneAtt     = std::make_unique<SliderAtt> (a, "tone",    toneSlider);
     outputAtt   = std::make_unique<SliderAtt> (a, "output",  outputSlider);
     autoGainAtt = std::make_unique<ButtonAtt> (a, "autogain", autoGainButton);
@@ -102,27 +111,28 @@ void NoiseMatchEQAudioProcessorEditor::resized()
 
     statusLabel.setBounds (560, 20, 296, 26);
 
-    learnButton.setBounds (18, 530, 132, 32);
-    resetButton.setBounds (158, 530, 132, 32);
-    hintLabel.setBounds (302, 530, 562, 32);
+    learnButton.setBounds (18, 526, 132, 32);
+    resetButton.setBounds (158, 526, 132, 32);
+    hintLabel.setBounds (302, 526, 562, 32);
 
-    const int top = 572, cellW = (layout::W - 32) / 5;
-    auto cell = [&] (int i) { return juce::Rectangle<int> (16 + i * cellW, top, cellW, 160); };
-
-    auto place = [&] (int i, juce::Label& l, juce::Slider& s)
+    auto place = [&] (int i, juce::Label& l, juce::Slider& sl)
     {
-        auto c = cell (i);
+        auto c = layout::knobCell (i);
         l.setBounds (c.removeFromTop (20));
-        s.setBounds (c.removeFromTop (104).reduced (22, 0));
+        sl.setBounds (c.removeFromTop (104).reduced (14, 0));
     };
 
     place (0, amountLabel,  amountSlider);
     place (1, rangeLoLabel, rangeLoSlider);
     place (2, rangeHiLabel, rangeHiSlider);
-    place (3, toneLabel,    toneSlider);
-    place (4, outputLabel,  outputSlider);
+    place (3, outLowLabel,  outLowSlider);
+    place (4, outHighLabel, outHighSlider);
+    place (5, toneLabel,    toneSlider);
+    place (6, outputLabel,  outputSlider);
 
-    autoGainButton.setBounds (cell (4).withTrimmedTop (128).withHeight (28).reduced (6, 0));
+    filterSlopeSel.setBounds (layout::slopeRect (1));
+    outSlopeSel.setBounds (layout::slopeRect (3));
+    autoGainButton.setBounds (layout::knobCell (6).withTrimmedTop (128).withHeight (28).reduced (6, 0));
 }
 
 void NoiseMatchEQAudioProcessorEditor::timerCallback()

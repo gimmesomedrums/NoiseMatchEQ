@@ -32,6 +32,7 @@ namespace retro
     const juce::Colour titlePink  { 0xffd9667f };
     const juce::Colour mustard    { 0xffe3a93b };
     const juce::Colour orange     { 0xffd9822b };
+    const juce::Colour violet     { 0xff7b4bc4 };      // resultat final
 
     struct Flavour
     {
@@ -53,11 +54,19 @@ namespace retro
     // ---- Geometrie de la fenetre -----------------------------------------------------------
     namespace layout
     {
-        constexpr int W = 880, H = 730;
+        constexpr int W = 880, H = 764;
         inline juce::Rectangle<int> box()          { return { 16, 118, 848, 402 }; }
         inline juce::Rectangle<int> plot()         { return { 30, 132, 820, 280 }; }
         inline juce::Rectangle<int> flavourStrip() { return { 30, 428, 470, 80 }; }
         inline juce::Rectangle<int> scoopStrip()   { return { 520, 428, 330, 80 }; }
+
+        // Rangee de potards : 7 cellules (0 Correction | 1-2 Low/High cut du filtre | 3-4 Low/High cut final | 5 Tone | 6 Sortie)
+        constexpr int knobTop = 588;
+        inline int cellW() { return (W - 32) / 7; }
+        inline juce::Rectangle<int> knobCell (int i) { return { 16 + i * cellW(), knobTop, cellW(), 124 }; }
+        inline juce::Rectangle<int> slopeRect (int firstCell) { return { 16 + firstCell * cellW() + 10, 716, 2 * cellW() - 20, 26 }; }
+        inline juce::Rectangle<int> groupFilter() { return { 12, 574, 4 + 3 * cellW(), H - 574 - 8 }; }
+        inline juce::Rectangle<int> groupFinal()  { return { 16 + 3 * cellW() + 6, 574, 4 * cellW() - 2, H - 574 - 8 }; }
     }
 
     // ---- Look and feel : boutons creme/turquoise, potards de cuisiniere vintage ----------------
@@ -301,6 +310,52 @@ namespace retro
         std::atomic<float>* ref;
     };
 
+    // Choix de pente (dB/octave) : petit interrupteur a 3 positions (6 / 12 / 24)
+    class SlopeSelector : public ChoiceStrip
+    {
+    public:
+        using ChoiceStrip::ChoiceStrip;
+
+        void paint (juce::Graphics& g) override
+        {
+            auto area = getLocalBounds().toFloat().reduced (1.0f);
+
+            g.setColour (creamLight);
+            g.fillRoundedRectangle (area, 8.0f);
+            g.setColour (kraft);
+            g.drawRoundedRectangle (area, 8.0f, 1.5f);
+
+            auto cap = area.removeFromLeft (54.0f);
+            g.setColour (brown.withAlpha (0.85f));
+            g.setFont (serif (11.5f, false, true));
+            g.drawText (U ("dB/oct"), cap.toNearestInt(), juce::Justification::centred);
+
+            static const char* const lab[3] = { "6", "12", "24" };
+            const float w = area.getWidth() / 3.0f;
+            for (int i = 0; i < 3; ++i)
+            {
+                const auto r = juce::Rectangle<float> (area.getX() + (float) i * w, area.getY() + 2.5f, w, area.getHeight() - 5.0f).reduced (2.0f, 0.0f);
+                const bool sel = (i == index);
+                if (sel)
+                {
+                    g.setColour (brown);
+                    g.fillRoundedRectangle (r, 6.0f);
+                }
+                g.setColour (sel ? cream : brown.withAlpha (0.75f));
+                g.setFont (serif (13.0f, true));
+                g.drawText (lab[i], r.toNearestInt(), juce::Justification::centred);
+            }
+        }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            const auto area = getLocalBounds().toFloat().reduced (1.0f).withTrimmedLeft (54.0f);
+            if (e.position.x < area.getX())
+                return;
+            select (juce::jlimit (0, 2, (int) ((e.position.x - area.getX()) / (area.getWidth() / 3.0f))));
+        }
+    };
+
     // ---- Decor -----------------------------------------------------------------------------
     inline void drawFlower (juce::Graphics& g, float cx, float cy, float r, juce::Colour petal, juce::Colour centre)
     {
@@ -393,6 +448,28 @@ namespace retro
             g.setFont (serif (16.0f, true));
             g.drawText (U ("—  TROIS SAVEURS, UNE BOÎTE  —"), banner.toNearestInt(), juce::Justification::centred);
 
+            // cadres des deux sections de commandes : FILTRE (calcul de la correction) / RESULTAT FINAL
+            auto frame = [&] (juce::Rectangle<int> r, const juce::String& title)
+            {
+                const auto rf = r.toFloat();
+                g.setColour (creamLight.withAlpha (0.60f));
+                g.fillRoundedRectangle (rf, 10.0f);
+                g.setColour (kraftDark.withAlpha (0.65f));
+                g.drawRoundedRectangle (rf, 10.0f, 1.4f);
+
+                const auto font = serif (12.0f, true);
+                const float tw = (float) juce::GlyphArrangement::getStringWidthInt (font, title) + 22.0f;
+                const juce::Rectangle<float> tab (rf.getX() + 16.0f, rf.getY() - 10.0f, tw, 20.0f);
+                g.setColour (teal);
+                g.fillRoundedRectangle (tab, 5.0f);
+                g.setColour (cream.withAlpha (0.9f));
+                g.drawRoundedRectangle (tab.reduced (1.5f), 4.0f, 1.0f);
+                g.setFont (font);
+                g.drawText (title, tab.toNearestInt(), juce::Justification::centred);
+            };
+            frame (layout::groupFilter(), U ("FILTRE"));
+            frame (layout::groupFinal(),  U ("RÉSULTAT FINAL"));
+
             // boite en carton
             const auto box = layout::box().toFloat();
             for (int i = 0; i < 6; ++i)
@@ -436,6 +513,24 @@ namespace retro
             curves = c;
             ref = referenceIndex;
             repaint();
+        }
+
+        // Etat partage (sauvegarde avec le projet) des lignes visibles : bits 0..3
+        void setMaskPointer (std::atomic<int>* m) { mask = m; }
+
+        void mouseMove (const juce::MouseEvent& e) override
+        {
+            setMouseCursor (legendHit (e.position) >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            const int i = legendHit (e.position);
+            if (i >= 0 && mask != nullptr)
+            {
+                mask->store (mask->load() ^ (1 << i));
+                repaint();
+            }
         }
 
         void paint (juce::Graphics& g) override
@@ -483,24 +578,32 @@ namespace retro
                 g.drawText (label, (int) lx, (int) area.getBottom() - 15, 36, 12, juce::Justification::centred);
             }
 
-            // legende
+            // legende cliquable : un clic sur le nom affiche / masque la ligne
+            const int visible = mask != nullptr ? mask->load() : 15;
             struct Item { juce::String text; juce::Colour colour; };
-            const Item items[3] = { { U ("mesuré"), teal },
+            const Item items[4] = { { U ("mesuré"), teal },
                                     { U ("référence (") + fl.noise + ")", fl.curve },
-                                    { U ("correction"), mint } };
+                                    { U ("correction"), mint },
+                                    { U ("résultat final"), violet } };
             const juce::Font lf = serif (12.0f, false, true);
             float x = area.getRight() - 12.0f;
-            for (int i = 2; i >= 0; --i)
+            for (int i = 3; i >= 0; --i)
             {
+                const bool on = ((visible >> i) & 1) != 0;
                 const float tw = (float) juce::GlyphArrangement::getStringWidthInt (lf, items[i].text) + 2.0f;
-                x -= tw;
-                g.setColour (brown.withAlpha (0.85f));
+                const float textX = x - tw;
+                const float dotX = textX - 12.0f;
+                legendRects[(size_t) i] = juce::Rectangle<float> (dotX - 4.0f, 4.0f, (x + 4.0f) - (dotX - 4.0f), 20.0f);
+
+                g.setColour (brown.withAlpha (on ? 0.85f : 0.38f));
                 g.setFont (lf);
-                g.drawText (items[i].text, (int) x, 7, (int) tw + 2, 15, juce::Justification::left);
-                x -= 12.0f;
-                g.setColour (items[i].colour);
-                g.fillEllipse (x, 11.0f, 8.0f, 8.0f);
-                x -= 14.0f;
+                g.drawText (items[i].text, (int) textX, 7, (int) tw + 2, 15, juce::Justification::left);
+
+                g.setColour (items[i].colour.withAlpha (on ? 1.0f : 0.55f));
+                if (on) g.fillEllipse (dotX, 11.0f, 8.0f, 8.0f);
+                else    g.drawEllipse (dotX + 0.75f, 11.75f, 6.5f, 6.5f, 1.5f);
+
+                x = dotX - 14.0f;
             }
             g.setColour (brown.withAlpha (0.8f));
             g.setFont (serif (12.0f, true));
@@ -508,11 +611,12 @@ namespace retro
 
             if (curves.valid)
             {
-                drawCurve (g, area, range, curves.measured, teal, 2.0f, false);
-                drawCurve (g, area, range, curves.target, fl.curve, 2.2f, false);
+                if ((visible & 1) != 0) drawCurve (g, area, range, curves.measured, teal, 2.0f, false);
+                if ((visible & 2) != 0) drawCurve (g, area, range, curves.target, fl.curve, 2.2f, false);
             }
 
-            drawCurve (g, area, range, curves.correction, mint, 3.0f, true);
+            if ((visible & 4) != 0) drawCurve (g, area, range, curves.correction, mint, 3.0f, true);
+            if ((visible & 8) != 0) drawCurve (g, area, range, curves.total, violet, 3.4f, false);
 
             if (! curves.valid)
             {
@@ -564,7 +668,17 @@ namespace retro
             g.strokePath (p, juce::PathStrokeType (thickness, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
 
+        int legendHit (juce::Point<float> p) const
+        {
+            for (int i = 0; i < 4; ++i)
+                if (legendRects[(size_t) i].contains (p))
+                    return i;
+            return -1;
+        }
+
         nm::Curves curves;
         int ref = 0;
+        std::atomic<int>* mask = nullptr;
+        std::array<juce::Rectangle<float>, 4> legendRects {};
     };
 }

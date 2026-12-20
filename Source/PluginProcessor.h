@@ -49,6 +49,9 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
 
+    // Lignes visibles dans le graphique (bits : 0 mesure, 1 reference, 2 correction, 3 resultat final) ; sauvegarde avec le projet
+    std::atomic<int> displayMask { 15 };
+
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 

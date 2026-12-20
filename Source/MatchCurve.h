@@ -41,18 +41,35 @@ namespace nm
     struct Settings
     {
         int    reference = 0;           // 0 = pink noise (fraise), 1 = white noise (vanille), 2 = brown noise (chocolat)
-        double toneDb = 0.0;            // tilt applique APRES le calcul : +toneDb a 20 kHz, -toneDb a 20 Hz
         double smoothingOct = 1.0 / 3.0;
         double amount       = 1.0;      // 0..1
-        double lowCutHz     = 20.0;     // limite basse de la zone d'action du filtre (<= 20,5 Hz : desactive)
-        double highCutHz    = 20000.0;  // limite haute de la zone d'action du filtre (>= 19990 Hz : desactive)
+
+        // FILTRE : zone d'action de la correction (ne touche jamais au signal ni au calcul)
+        double lowCutHz     = 20.0;     // <= 20,5 Hz : desactive
+        double highCutHz    = 20000.0;  // >= 19990 Hz : desactive
+        double cutSlopeDb   = 12.0;     // 6, 12 ou 24 dB/octave
+
+        // RESULTAT FINAL
+        double toneDb       = 0.0;      // tilt EQ global : +toneDb a 20 kHz, -toneDb a 20 Hz (pivot ~632 Hz)
+        double outLowCutHz  = 20.0;     // vrais coupe-bas / coupe-haut sur le signal
+        double outHighCutHz = 20000.0;
+        double outSlopeDb   = 12.0;     // 6, 12 ou 24 dB/octave
+    };
+
+    struct OutCuts
+    {
+        double lowHz = 20.0, highHz = 20000.0, slopeDb = 12.0;
+        bool active() const noexcept { return lowHz > 20.5 || highHz < 19990.0; }
     };
 
     struct Curves
     {
-        std::array<float, kGridSize> measured {};     // dB, centre sur la plage de travail
-        std::array<float, kGridSize> target {};       // dB, centre sur la plage de travail
-        std::array<float, kGridSize> correction {};   // dB, courbe d'EQ finale
+        std::array<float, kGridSize> measured {};     // dB, centre sur la bande d'alignement
+        std::array<float, kGridSize> target {};       // dB, centre sur la bande d'alignement
+        std::array<float, kGridSize> correction {};   // dB, correction du FILTRE (limitee par Low cut / High cut du filtre)
+        std::array<float, kGridSize> shape {};        // dB, correction + Tone : ce qui alimente le filtre
+        std::array<float, kGridSize> total {};        // dB, reponse totale = shape + coupures du resultat final (affichage)
+        OutCuts outCuts;
         double autoGainDb = 0.0;                      // compensation de niveau (dB) pour garder le meme volume percu
         bool valid = false;
     };
@@ -75,6 +92,35 @@ namespace nm
         const int    i0   = juce::jlimit (0, kGridSize - 2, (int) std::floor (pos));
         const double frac = pos - (double) i0;
         return (double) corrDb[(size_t) i0] * (1.0 - frac) + (double) corrDb[(size_t) (i0 + 1)] * frac;
+    }
+
+    // Pente en dB/octave -> ordre de Butterworth (6 -> 1, 12 -> 2, 24 -> 4)
+    inline double butterworthOrder (double slopeDbPerOct) noexcept { return std::max (1.0, slopeDbPerOct / 6.0); }
+
+    // Low cut / High cut du FILTRE : ils limitent la zone d'action de la correction (en dB) et ne touchent jamais au signal.
+    // Hors de la plage, la correction retombe vers 0 dB. Poids = reponse en puissance d'un Butterworth : 1 dans la plage,
+    // 0,5 a la frequence de coupure. N'intervient pas dans le calcul de la correction.
+    inline double cutWeight (double f, double lowHz, double highHz, double slopeDb) noexcept
+    {
+        const double n2 = 2.0 * butterworthOrder (slopeDb);
+        double w = 1.0;
+        if (lowHz > 20.5)
+            w *= 1.0 / (1.0 + std::pow (lowHz / std::max (f, 0.01), n2));
+        if (highHz < 19990.0)
+            w *= 1.0 / (1.0 + std::pow (f / highHz, n2));
+        return w;
+    }
+
+    // Low cut / High cut du RESULTAT FINAL : vrais filtres (Butterworth) sur le signal, en dB.
+    inline double outCutDb (double f, const OutCuts& oc) noexcept
+    {
+        const double n2 = 2.0 * butterworthOrder (oc.slopeDb);
+        double dB = 0.0;
+        if (oc.lowHz > 20.5)
+            dB -= 10.0 * std::log10 (1.0 + std::pow (oc.lowHz / std::max (f, 0.01), n2));
+        if (oc.highHz < 19990.0)
+            dB -= 10.0 * std::log10 (1.0 + std::pow (f / oc.highHz, n2));
+        return std::max (-100.0, dB);
     }
 
     // --- Auto-Gain : compensation de loudness (ponderation K, norme BS.1770) -------------------------------
@@ -106,10 +152,11 @@ namespace nm
         return std::norm (q.b0 + q.b1 * z1 + q.b2 * z2) / std::norm (1.0 + q.a1 * z1 + q.a2 * z2);
     }
 
-    // Gain (dB) a AJOUTER pour que le niveau percu apres correction soit le meme qu'avant.
+    // Gain (dB) a AJOUTER pour que le niveau percu apres traitement (correction, Tone, coupures finales) soit le meme qu'avant.
     // On pondere le gain de la correction par le spectre de puissance du signal appris (K-weighted).
     // Sans analyse, on suppose un spectre de bruit rose.
-    inline double computeAutoGainDb (const std::array<float, kGridSize>& corr, const std::vector<float>& avgPower, double sr)
+    inline double computeAutoGainDb (const std::array<float, kGridSize>& corr, const std::vector<float>& avgPower, double sr,
+                                     const OutCuts& outCuts = OutCuts())
     {
         if (sr <= 0.0)
             return 0.0;
@@ -134,7 +181,7 @@ namespace nm
             const double p = measured ? (double) avgPower[(size_t) k] : 1.0 / f;
             const double w = p * biquadPower (shelf, f, sr) * biquadPower (hp, f, sr);
 
-            num += w * std::pow (10.0, dbAtFreq (corr, f) / 10.0);
+            num += w * std::pow (10.0, (dbAtFreq (corr, f) + outCutDb (f, outCuts)) / 10.0);   // correction + Tone + coupures finales
             den += w;
         }
 
@@ -153,50 +200,41 @@ namespace nm
         return toneDb * std::log2 (f / pivot) / halfSpanO;
     }
 
-    // Low cut / High cut du FILTRE : ils limitent la zone d'action de la correction (en dB) et ne touchent jamais au signal.
-    // Hors de la plage, la correction retombe vers 0 dB (le signal passe tel quel). Forme Butterworth 2e ordre (12 dB/oct) :
-    // poids = 1 dans la plage, 0,5 a la frequence de coupure, 0 loin a l'exterieur. N'intervient pas dans le calcul de la correction.
-    inline double cutWeight (double f, double lowHz, double highHz) noexcept
-    {
-        double w = 1.0;
-        if (lowHz > 20.5)
-        {
-            const double r = lowHz / std::max (f, 0.01);
-            w *= 1.0 / (1.0 + r * r * r * r);
-        }
-        if (highHz < 19990.0)
-        {
-            const double r = f / highHz;
-            w *= 1.0 / (1.0 + r * r * r * r);
-        }
-        return w;
-    }
-
     // avgPower : puissance moyenne par bin (kAnalysisBins valeurs) mesuree a la frequence sr.
     inline Curves computeCurves (const std::vector<float>& avgPower, double sr, const Settings& s)
     {
         Curves c;
+        c.outCuts = { s.outLowCutHz, s.outHighCutHz, s.outSlopeDb };
 
-        // Tilt "Tone" : s'applique a la correction finale, meme sans analyse
-        std::array<double, kGridSize> tilt {}, wCut {};
+        std::array<double, kGridSize> tone {}, wCut {};
         for (int i = 0; i < kGridSize; ++i)
         {
-            wCut[(size_t) i] = cutWeight (gridFreq (i), s.lowCutHz, s.highCutHz);
-            tilt[(size_t) i] = tiltDb (gridFreq (i), s.toneDb);
-            c.correction[(size_t) i] = (float) (tilt[(size_t) i] * wCut[(size_t) i]);
+            wCut[(size_t) i] = cutWeight (gridFreq (i), s.lowCutHz, s.highCutHz, s.cutSlopeDb);
+            tone[(size_t) i] = tiltDb (gridFreq (i), s.toneDb);
         }
+
+        // shape = correction du filtre + Tone ; total = shape + coupures du resultat final (affichage)
+        auto finish = [&] (const std::vector<float>& power)
+        {
+            for (int i = 0; i < kGridSize; ++i)
+            {
+                c.shape[(size_t) i] = (float) ((double) c.correction[(size_t) i] + tone[(size_t) i]);
+                c.total[(size_t) i] = (float) ((double) c.shape[(size_t) i] + outCutDb (gridFreq (i), c.outCuts));
+            }
+            c.autoGainDb = computeAutoGainDb (c.shape, power, sr, c.outCuts);   // Auto-Gain : correction + Tone + coupures finales
+        };
 
         if ((int) avgPower.size() != kAnalysisBins || sr <= 0.0)
         {
-            c.autoGainDb = computeAutoGainDb (c.correction, {}, sr);
+            finish ({});
             return c;
         }
 
-        double total = 0.0;
-        for (float p : avgPower) total += (double) p;
-        if (! (total > 1.0e-12))
+        double energy = 0.0;
+        for (float p : avgPower) energy += (double) p;
+        if (! (energy > 1.0e-12))
         {
-            c.autoGainDb = computeAutoGainDb (c.correction, {}, sr);
+            finish ({});
             return c;
         }
 
@@ -239,8 +277,7 @@ namespace nm
         }
 
         // Alignement de niveau : moyenne (en dB, uniforme en log-frequence) sur une bande FIXE (par defaut tout le
-        // spectre 20 Hz - 20 kHz), independante de Low cut / High cut. C'est a l'utilisateur de juger s'il faut
-        // couper les extremes (materiel limite en frequence) : le calcul de la correction n'en tient pas compte.
+        // spectre 20 Hz - 20 kHz), independante de tous les Low cut / High cut.
         double alignM = 0.0, alignT = 0.0;
         int alignCount = 0;
         for (int i = 0; i < kGridSize; ++i)
@@ -262,16 +299,14 @@ namespace nm
             const double tN = T[(size_t) i] - alignT;
             const double d  = tN - mN;
 
-            // Correction "miroir" exacte : pas d'ecretage, seulement le pourcentage (amount).
-            // Le calcul ci-dessus n'utilise aucune plage de frequences. Low cut / High cut ne font que limiter
-            // la zone d'action du resultat (poids wCut), sans jamais modifier le signal lui-meme.
-
+            // Correction "miroir" exacte : pas d'ecretage, seulement le pourcentage (amount). Low cut / High cut du filtre
+            // ne font que limiter la zone d'action du resultat (poids wCut), apres le calcul.
             c.measured[(size_t) i]   = (float) mN;
             c.target[(size_t) i]     = (float) tN;
-            c.correction[(size_t) i] = (float) ((d * s.amount + tilt[(size_t) i]) * wCut[(size_t) i]);
+            c.correction[(size_t) i] = (float) (d * s.amount * wCut[(size_t) i]);
         }
 
-        c.autoGainDb = computeAutoGainDb (c.correction, avgPower, sr);
+        finish (avgPower);
         c.valid = true;
         return c;
     }
@@ -295,7 +330,8 @@ namespace nm
 
     // Filtre a PHASE MINIMALE (latence nulle) qui reproduit la courbe en dB, par la methode du cepstre.
     inline void buildMinPhaseIR (const std::array<float, kGridSize>& corrDb, double sr,
-                                 juce::dsp::FFT& fftL, float invScale, std::vector<float>& ir)
+                                 juce::dsp::FFT& fftL, float invScale, std::vector<float>& ir,
+                                 const OutCuts& outCuts = OutCuts())
     {
         using C = juce::dsp::Complex<float>;
         const int L = fftL.getSize();
@@ -307,7 +343,8 @@ namespace nm
         for (int k = 0; k <= L / 2; ++k)
         {
             const double fk = (double) k * sr / (double) L;
-            const float lm = (float) (dbAtFreq (corrDb, fk) * ln10over20);
+            const double dB = std::max (-100.0, dbAtFreq (corrDb, fk) + outCutDb (fk, outCuts));
+            const float lm = (float) (dB * ln10over20);
             a[(size_t) k] = C (lm, 0.0f);
             if (k > 0 && k < L / 2)
                 a[(size_t) (L - k)] = C (lm, 0.0f);
