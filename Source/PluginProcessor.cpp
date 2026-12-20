@@ -220,12 +220,12 @@ std::shared_ptr<nm::Filter> NoiseMatchEQAudioProcessor::buildFilter (const nm::C
     std::vector<float> ir;
     const double sr = currentSR.load();
 
-    bool active = c.valid || c.lowCutHz > 20.5 || c.highCutHz < 19990.0;
+    bool active = c.valid;
     for (float v : c.correction)
         if (std::abs (v) > 0.001f) { active = true; break; }
 
     if (active && sr > 0.0)
-        nm::buildMinPhaseIR (c.correction, sr, minPhaseFft, minPhaseScale, ir, c.lowCutHz, c.highCutHz);
+        nm::buildMinPhaseIR (c.correction, sr, minPhaseFft, minPhaseScale, ir);
     else
         nm::buildIdentityIR (ir);
 

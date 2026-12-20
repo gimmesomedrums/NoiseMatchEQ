@@ -44,8 +44,8 @@ namespace nm
         double toneDb = 0.0;            // tilt applique APRES le calcul : +toneDb a 20 kHz, -toneDb a 20 Hz
         double smoothingOct = 1.0 / 3.0;
         double amount       = 1.0;      // 0..1
-        double lowCutHz     = 20.0;     // coupe-bas du filtre (<= 20,5 Hz : desactive)
-        double highCutHz    = 20000.0;  // coupe-haut du filtre (>= 19990 Hz : desactive)
+        double lowCutHz     = 20.0;     // limite basse de la zone d'action du filtre (<= 20,5 Hz : desactive)
+        double highCutHz    = 20000.0;  // limite haute de la zone d'action du filtre (>= 19990 Hz : desactive)
     };
 
     struct Curves
@@ -54,9 +54,6 @@ namespace nm
         std::array<float, kGridSize> target {};       // dB, centre sur la plage de travail
         std::array<float, kGridSize> correction {};   // dB, courbe d'EQ finale
         double autoGainDb = 0.0;                      // compensation de niveau (dB) pour garder le meme volume percu
-        std::array<float, kGridSize> response {};     // dB, reponse totale du filtre = correction + coupe-bas / coupe-haut
-        double lowCutHz  = 20.0;
-        double highCutHz = 20000.0;
         bool valid = false;
     };
 
@@ -156,52 +153,42 @@ namespace nm
         return toneDb * std::log2 (f / pivot) / halfSpanO;
     }
 
-    // Coupe-bas / coupe-haut du filtre : Butterworth 2e ordre (12 dB/octave), -3 dB a la frequence choisie.
-    // Appliques APRES le calcul de la correction : ils ne modifient jamais le calcul du filtre.
-    inline double lowCutDb (double f, double fc) noexcept
+    // Low cut / High cut du FILTRE : ils limitent la zone d'action de la correction (en dB) et ne touchent jamais au signal.
+    // Hors de la plage, la correction retombe vers 0 dB (le signal passe tel quel). Forme Butterworth 2e ordre (12 dB/oct) :
+    // poids = 1 dans la plage, 0,5 a la frequence de coupure, 0 loin a l'exterieur. N'intervient pas dans le calcul de la correction.
+    inline double cutWeight (double f, double lowHz, double highHz) noexcept
     {
-        if (fc <= 20.5)
-            return 0.0;
-        const double r = fc / std::max (f, 0.01);
-        return std::max (-100.0, -10.0 * std::log10 (1.0 + r * r * r * r));
-    }
-
-    inline double highCutDb (double f, double fc) noexcept
-    {
-        if (fc >= 19990.0)
-            return 0.0;
-        const double r = f / fc;
-        return std::max (-100.0, -10.0 * std::log10 (1.0 + r * r * r * r));
-    }
-
-    inline void finishResponse (Curves& c)
-    {
-        for (int i = 0; i < kGridSize; ++i)
+        double w = 1.0;
+        if (lowHz > 20.5)
         {
-            const double f = gridFreq (i);
-            c.response[(size_t) i] = (float) ((double) c.correction[(size_t) i] + lowCutDb (f, c.lowCutHz) + highCutDb (f, c.highCutHz));
+            const double r = lowHz / std::max (f, 0.01);
+            w *= 1.0 / (1.0 + r * r * r * r);
         }
+        if (highHz < 19990.0)
+        {
+            const double r = f / highHz;
+            w *= 1.0 / (1.0 + r * r * r * r);
+        }
+        return w;
     }
 
     // avgPower : puissance moyenne par bin (kAnalysisBins valeurs) mesuree a la frequence sr.
     inline Curves computeCurves (const std::vector<float>& avgPower, double sr, const Settings& s)
     {
         Curves c;
-        c.lowCutHz  = s.lowCutHz;
-        c.highCutHz = s.highCutHz;
 
         // Tilt "Tone" : s'applique a la correction finale, meme sans analyse
-        std::array<double, kGridSize> tilt {};
+        std::array<double, kGridSize> tilt {}, wCut {};
         for (int i = 0; i < kGridSize; ++i)
         {
+            wCut[(size_t) i] = cutWeight (gridFreq (i), s.lowCutHz, s.highCutHz);
             tilt[(size_t) i] = tiltDb (gridFreq (i), s.toneDb);
-            c.correction[(size_t) i] = (float) tilt[(size_t) i];
+            c.correction[(size_t) i] = (float) (tilt[(size_t) i] * wCut[(size_t) i]);
         }
 
         if ((int) avgPower.size() != kAnalysisBins || sr <= 0.0)
         {
             c.autoGainDb = computeAutoGainDb (c.correction, {}, sr);
-            finishResponse (c);
             return c;
         }
 
@@ -210,7 +197,6 @@ namespace nm
         if (! (total > 1.0e-12))
         {
             c.autoGainDb = computeAutoGainDb (c.correction, {}, sr);
-            finishResponse (c);
             return c;
         }
 
@@ -277,17 +263,17 @@ namespace nm
             const double d  = tN - mN;
 
             // Correction "miroir" exacte : pas d'ecretage, seulement le pourcentage (amount).
-            // Aucune plage de frequences ici : coupe-bas / coupe-haut sont appliques apres (voir finishResponse).
+            // Le calcul ci-dessus n'utilise aucune plage de frequences. Low cut / High cut ne font que limiter
+            // la zone d'action du resultat (poids wCut), sans jamais modifier le signal lui-meme.
 
             c.measured[(size_t) i]   = (float) mN;
             c.target[(size_t) i]     = (float) tN;
-            c.correction[(size_t) i] = (float) (d * s.amount + tilt[(size_t) i]);
+            c.correction[(size_t) i] = (float) ((d * s.amount + tilt[(size_t) i]) * wCut[(size_t) i]);
         }
 
         c.autoGainDb = computeAutoGainDb (c.correction, avgPower, sr);
         c.valid = true;
-        finishResponse (c);
-            return c;
+        return c;
     }
 
     // Reponse unitaire : aucun changement de son
@@ -309,8 +295,7 @@ namespace nm
 
     // Filtre a PHASE MINIMALE (latence nulle) qui reproduit la courbe en dB, par la methode du cepstre.
     inline void buildMinPhaseIR (const std::array<float, kGridSize>& corrDb, double sr,
-                                 juce::dsp::FFT& fftL, float invScale, std::vector<float>& ir,
-                                 double lowCutHz = 20.0, double highCutHz = 20000.0)
+                                 juce::dsp::FFT& fftL, float invScale, std::vector<float>& ir)
     {
         using C = juce::dsp::Complex<float>;
         const int L = fftL.getSize();
@@ -322,8 +307,7 @@ namespace nm
         for (int k = 0; k <= L / 2; ++k)
         {
             const double fk = (double) k * sr / (double) L;
-            const double dB = std::max (-100.0, dbAtFreq (corrDb, fk) + lowCutDb (fk, lowCutHz) + highCutDb (fk, highCutHz));
-            const float lm = (float) (dB * ln10over20);
+            const float lm = (float) (dbAtFreq (corrDb, fk) * ln10over20);
             a[(size_t) k] = C (lm, 0.0f);
             if (k > 0 && k < L / 2)
                 a[(size_t) (L - k)] = C (lm, 0.0f);
