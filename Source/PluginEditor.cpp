@@ -69,15 +69,15 @@ NoiseMatchEQAudioProcessorEditor::NoiseMatchEQAudioProcessorEditor (NoiseMatchEQ
 
     // Potards
     setupKnob (amountSlider,  amountLabel,  U ("Correction"));
-    setupKnob (rangeLoSlider, rangeLoLabel, U ("Plage min"));
-    setupKnob (rangeHiSlider, rangeHiLabel, U ("Plage max"));
+    setupKnob (rangeLoSlider, rangeLoLabel, U ("Low cut"));
+    setupKnob (rangeHiSlider, rangeHiLabel, U ("High cut"));
     setupKnob (toneSlider,    toneLabel,    U ("Tone"));
     setupKnob (outputSlider,  outputLabel,  U ("Sortie"));
 
     auto& a = proc.apvts;
     amountAtt   = std::make_unique<SliderAtt> (a, "amount",  amountSlider);
-    rangeLoAtt  = std::make_unique<SliderAtt> (a, "rangelo", rangeLoSlider);
-    rangeHiAtt  = std::make_unique<SliderAtt> (a, "rangehi", rangeHiSlider);
+    rangeLoAtt  = std::make_unique<SliderAtt> (a, "lowcut",  rangeLoSlider);
+    rangeHiAtt  = std::make_unique<SliderAtt> (a, "highcut", rangeHiSlider);
     toneAtt     = std::make_unique<SliderAtt> (a, "tone",    toneSlider);
     outputAtt   = std::make_unique<SliderAtt> (a, "output",  outputSlider);
     autoGainAtt = std::make_unique<ButtonAtt> (a, "autogain", autoGainButton);

@@ -512,7 +512,7 @@ namespace retro
                 drawCurve (g, area, range, curves.target, fl.curve, 2.2f, false);
             }
 
-            drawCurve (g, area, range, curves.correction, mint, 3.0f, true);
+            drawCurve (g, area, range, curves.response, mint, 3.0f, true);
 
             if (! curves.valid)
             {

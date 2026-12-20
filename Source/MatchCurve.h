@@ -22,6 +22,16 @@ namespace nm
     constexpr int   kGridSize      = 240;                      // 10 octaves : 20 Hz -> ~19,7 kHz
     constexpr float kGridFMin      = 20.0f;
 
+    // Bande d'alignement de niveau de la correction (modifiable a la compilation pour les tests)
+#ifndef NM_ALIGN_LO_HZ
+ #define NM_ALIGN_LO_HZ 20.0
+#endif
+#ifndef NM_ALIGN_HI_HZ
+ #define NM_ALIGN_HI_HZ 20000.0
+#endif
+    constexpr double kAlignLoHz = NM_ALIGN_LO_HZ;
+    constexpr double kAlignHiHz = NM_ALIGN_HI_HZ;
+
 
     inline double gridFreq (int i) noexcept
     {
@@ -34,8 +44,8 @@ namespace nm
         double toneDb = 0.0;            // tilt applique APRES le calcul : +toneDb a 20 kHz, -toneDb a 20 Hz
         double smoothingOct = 1.0 / 3.0;
         double amount       = 1.0;      // 0..1
-        double rangeLoHz    = 30.0;
-        double rangeHiHz    = 16000.0;
+        double lowCutHz     = 20.0;     // coupe-bas du filtre (<= 20,5 Hz : desactive)
+        double highCutHz    = 20000.0;  // coupe-haut du filtre (>= 19990 Hz : desactive)
     };
 
     struct Curves
@@ -44,6 +54,9 @@ namespace nm
         std::array<float, kGridSize> target {};       // dB, centre sur la plage de travail
         std::array<float, kGridSize> correction {};   // dB, courbe d'EQ finale
         double autoGainDb = 0.0;                      // compensation de niveau (dB) pour garder le meme volume percu
+        std::array<float, kGridSize> response {};     // dB, reponse totale du filtre = correction + coupe-bas / coupe-haut
+        double lowCutHz  = 20.0;
+        double highCutHz = 20000.0;
         bool valid = false;
     };
 
@@ -143,22 +156,39 @@ namespace nm
         return toneDb * std::log2 (f / pivot) / halfSpanO;
     }
 
-    // Poids 1 dans la plage de travail, descente en cosinus sur 1 octave a l'exterieur.
-    inline double rangeWeight (double f, double lo, double hi) noexcept
+    // Coupe-bas / coupe-haut du filtre : Butterworth 2e ordre (12 dB/octave), -3 dB a la frequence choisie.
+    // Appliques APRES le calcul de la correction : ils ne modifient jamais le calcul du filtre.
+    inline double lowCutDb (double f, double fc) noexcept
     {
-        double oct = 0.0;
-        if (f < lo)      oct = std::log2 (lo / f);
-        else if (f > hi) oct = std::log2 (f / hi);
+        if (fc <= 20.5)
+            return 0.0;
+        const double r = fc / std::max (f, 0.01);
+        return std::max (-100.0, -10.0 * std::log10 (1.0 + r * r * r * r));
+    }
 
-        if (oct <= 0.0) return 1.0;
-        if (oct >= 1.0) return 0.0;
-        return 0.5 + 0.5 * std::cos (juce::MathConstants<double>::pi * oct);
+    inline double highCutDb (double f, double fc) noexcept
+    {
+        if (fc >= 19990.0)
+            return 0.0;
+        const double r = f / fc;
+        return std::max (-100.0, -10.0 * std::log10 (1.0 + r * r * r * r));
+    }
+
+    inline void finishResponse (Curves& c)
+    {
+        for (int i = 0; i < kGridSize; ++i)
+        {
+            const double f = gridFreq (i);
+            c.response[(size_t) i] = (float) ((double) c.correction[(size_t) i] + lowCutDb (f, c.lowCutHz) + highCutDb (f, c.highCutHz));
+        }
     }
 
     // avgPower : puissance moyenne par bin (kAnalysisBins valeurs) mesuree a la frequence sr.
     inline Curves computeCurves (const std::vector<float>& avgPower, double sr, const Settings& s)
     {
         Curves c;
+        c.lowCutHz  = s.lowCutHz;
+        c.highCutHz = s.highCutHz;
 
         // Tilt "Tone" : s'applique a la correction finale, meme sans analyse
         std::array<double, kGridSize> tilt {};
@@ -171,6 +201,7 @@ namespace nm
         if ((int) avgPower.size() != kAnalysisBins || sr <= 0.0)
         {
             c.autoGainDb = computeAutoGainDb (c.correction, {}, sr);
+            finishResponse (c);
             return c;
         }
 
@@ -179,6 +210,7 @@ namespace nm
         if (! (total > 1.0e-12))
         {
             c.autoGainDb = computeAutoGainDb (c.correction, {}, sr);
+            finishResponse (c);
             return c;
         }
 
@@ -220,63 +252,42 @@ namespace nm
             T[(size_t) i] = slope * std::log2 (f / 1000.0);
         }
 
-        // Moyenne (en dB, pondere uniformement en log-frequence) sur la plage de travail
-        double meanM = 0.0, meanT = 0.0;
-        int count = 0;
+        // Alignement de niveau : moyenne (en dB, uniforme en log-frequence) sur une bande FIXE (par defaut tout le
+        // spectre 20 Hz - 20 kHz), independante de Low cut / High cut. C'est a l'utilisateur de juger s'il faut
+        // couper les extremes (materiel limite en frequence) : le calcul de la correction n'en tient pas compte.
+        double alignM = 0.0, alignT = 0.0;
+        int alignCount = 0;
         for (int i = 0; i < kGridSize; ++i)
         {
             const double f = gridFreq (i);
-            if (f >= s.rangeLoHz && f <= s.rangeHiHz)
+            if (f >= kAlignLoHz && f <= kAlignHiHz)
             {
-                meanM += M[(size_t) i];
-                meanT += T[(size_t) i];
-                ++count;
+                alignM += M[(size_t) i];
+                alignT += T[(size_t) i];
+                ++alignCount;
             }
         }
-        if (count == 0)
-        {
-            for (int i = 0; i < kGridSize; ++i) { meanM += M[(size_t) i]; meanT += T[(size_t) i]; }
-            count = kGridSize;
-        }
-        meanM /= (double) count;
-        meanT /= (double) count;
-
-        // Centrage d'AFFICHAGE des courbes mesuree / cible : bande fixe (independante de la plage de travail),
-        // pour que ces deux courbes ne bougent pas quand on change Plage min / Plage max.
-        double dispM = 0.0, dispT = 0.0;
-        int dispCount = 0;
-        for (int i = 0; i < kGridSize; ++i)
-        {
-            const double f = gridFreq (i);
-            if (f >= 40.0 && f <= 16000.0)
-            {
-                dispM += M[(size_t) i];
-                dispT += T[(size_t) i];
-                ++dispCount;
-            }
-        }
-        dispM /= (double) std::max (1, dispCount);
-        dispT /= (double) std::max (1, dispCount);
-
+        alignM /= (double) std::max (1, alignCount);
+        alignT /= (double) std::max (1, alignCount);
 
         for (int i = 0; i < kGridSize; ++i)
         {
-            const double f  = gridFreq (i);
-            const double mN = M[(size_t) i] - meanM;
-            const double tN = T[(size_t) i] - meanT;
+            const double mN = M[(size_t) i] - alignM;
+            const double tN = T[(size_t) i] - alignT;
             const double d  = tN - mN;
 
-            // Correction "miroir" exacte : pas d'ecretage, seulement le pourcentage (amount) et la plage de travail
-            const double w    = rangeWeight (f, s.rangeLoHz, s.rangeHiHz);
+            // Correction "miroir" exacte : pas d'ecretage, seulement le pourcentage (amount).
+            // Aucune plage de frequences ici : coupe-bas / coupe-haut sont appliques apres (voir finishResponse).
 
-            c.measured[(size_t) i]   = (float) (M[(size_t) i] - dispM);
-            c.target[(size_t) i]     = (float) (T[(size_t) i] - dispT);
-            c.correction[(size_t) i] = (float) (d * w * s.amount + tilt[(size_t) i]);
+            c.measured[(size_t) i]   = (float) mN;
+            c.target[(size_t) i]     = (float) tN;
+            c.correction[(size_t) i] = (float) (d * s.amount + tilt[(size_t) i]);
         }
 
         c.autoGainDb = computeAutoGainDb (c.correction, avgPower, sr);
         c.valid = true;
-        return c;
+        finishResponse (c);
+            return c;
     }
 
     // Reponse unitaire : aucun changement de son
@@ -298,7 +309,8 @@ namespace nm
 
     // Filtre a PHASE MINIMALE (latence nulle) qui reproduit la courbe en dB, par la methode du cepstre.
     inline void buildMinPhaseIR (const std::array<float, kGridSize>& corrDb, double sr,
-                                 juce::dsp::FFT& fftL, float invScale, std::vector<float>& ir)
+                                 juce::dsp::FFT& fftL, float invScale, std::vector<float>& ir,
+                                 double lowCutHz = 20.0, double highCutHz = 20000.0)
     {
         using C = juce::dsp::Complex<float>;
         const int L = fftL.getSize();
@@ -309,7 +321,9 @@ namespace nm
         // 1) log-amplitude symetrique
         for (int k = 0; k <= L / 2; ++k)
         {
-            const float lm = (float) (dbAtFreq (corrDb, (double) k * sr / (double) L) * ln10over20);
+            const double fk = (double) k * sr / (double) L;
+            const double dB = std::max (-100.0, dbAtFreq (corrDb, fk) + lowCutDb (fk, lowCutHz) + highCutDb (fk, highCutHz));
+            const float lm = (float) (dB * ln10over20);
             a[(size_t) k] = C (lm, 0.0f);
             if (k > 0 && k < L / 2)
                 a[(size_t) (L - k)] = C (lm, 0.0f);
