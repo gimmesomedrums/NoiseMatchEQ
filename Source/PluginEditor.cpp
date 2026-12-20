@@ -157,6 +157,8 @@ void NoiseMatchEQAudioProcessorEditor::timerCallback()
                                       : juce::String ("Auto-Gain"));
 
     const int refIndex = juce::jlimit (0, 2, (int) std::lround (proc.apvts.getRawParameterValue ("reference")->load()));
-    plot.update (proc.getCurves(), refIndex);
+    const float levelDb = proc.apvts.getRawParameterValue ("output")->load()
+                          + (proc.apvts.getRawParameterValue ("autogain")->load() > 0.5f ? proc.getAutoGainDb() : 0.0f);
+    plot.update (proc.getCurves(), refIndex, levelDb);
     scoopSel.repaint();      // la couleur des boules suit la saveur
 }

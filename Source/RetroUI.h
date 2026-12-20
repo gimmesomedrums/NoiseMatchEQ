@@ -508,10 +508,12 @@ namespace retro
     class PlotComponent : public juce::Component
     {
     public:
-        void update (const nm::Curves& c, int referenceIndex)
+        // levelDb : gain de niveau applique apres le filtre (Sortie + Auto-Gain), pris en compte dans le resultat final
+        void update (const nm::Curves& c, int referenceIndex, float levelDb)
         {
             curves = c;
             ref = referenceIndex;
+            level = levelDb;
             repaint();
         }
 
@@ -609,6 +611,17 @@ namespace retro
             g.setFont (serif (12.0f, true));
             g.drawText (U ("Spectre (dB, centré)"), 44, 7, 220, 15, juce::Justification::left);
 
+            // le resultat final est dessine en premier : quand il rejoint la reference, celle-ci reste visible par-dessus
+            if ((visible & 8) != 0)
+            {
+                // Resultat final = spectre de SORTIE : spectre mesure + (correction + Tone + coupures finales) + gain.
+                // Sans analyse, on montre seulement la reponse du plugin (la source est inconnue).
+                std::array<float, nm::kGridSize> result {};
+                for (int i = 0; i < nm::kGridSize; ++i)
+                    result[(size_t) i] = (curves.valid ? curves.measured[(size_t) i] : 0.0f) + curves.total[(size_t) i] + level;
+                drawCurve (g, area, range, result, violet, 3.4f, false);
+            }
+
             if (curves.valid)
             {
                 if ((visible & 1) != 0) drawCurve (g, area, range, curves.measured, teal, 2.0f, false);
@@ -616,7 +629,6 @@ namespace retro
             }
 
             if ((visible & 4) != 0) drawCurve (g, area, range, curves.correction, mint, 3.0f, true);
-            if ((visible & 8) != 0) drawCurve (g, area, range, curves.total, violet, 3.4f, false);
 
             if (! curves.valid)
             {
@@ -678,6 +690,7 @@ namespace retro
 
         nm::Curves curves;
         int ref = 0;
+        float level = 0.0f;
         std::atomic<int>* mask = nullptr;
         std::array<juce::Rectangle<float>, 4> legendRects {};
     };
