@@ -3,7 +3,7 @@
 
 namespace
 {
-    const char* const kRecomputeIDs[] = { "reference", "tone", "smoothing", "amount", "lowcut", "highcut", "cutslope", "outlowcut", "outhighcut", "outslope" };
+    const char* const kRecomputeIDs[] = { "reference", "tone", "smoothing", "amount", "lowcut", "highcut", "lowslope", "highslope", "outlowcut", "outhighcut", "outlowslope", "outhighslope" };
 }
 
 //==============================================================================
@@ -35,7 +35,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout NoiseMatchEQAudioProcessor::
                           .withStringFromValueFunction ([] (float v, int) { return v >= 19990.0f ? String ("Off") : String (roundToInt (v)); })
                           .withValueFromStringFunction ([] (const String& t) { return t.trim().startsWithIgnoreCase ("off") ? 20000.0f : t.getFloatValue(); })));
 
-    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "cutslope", 1 }, "Filter Slope",
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "lowslope", 1 }, "Filter Low slope",
+                    StringArray { "6 dB/oct", "12 dB/oct", "24 dB/oct" }, 1));
+
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "highslope", 1 }, "Filter High slope",
                     StringArray { "6 dB/oct", "12 dB/oct", "24 dB/oct" }, 1));
 
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "outlowcut", 1 }, "Out Low cut",
@@ -50,7 +53,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout NoiseMatchEQAudioProcessor::
                           .withStringFromValueFunction ([] (float v, int) { return v >= 19990.0f ? String ("Off") : String (roundToInt (v)); })
                           .withValueFromStringFunction ([] (const String& t) { return t.trim().startsWithIgnoreCase ("off") ? 20000.0f : t.getFloatValue(); })));
 
-    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "outslope", 1 }, "Out Slope",
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "outlowslope", 1 }, "Out Low slope",
+                    StringArray { "6 dB/oct", "12 dB/oct", "24 dB/oct" }, 1));
+
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "outhighslope", 1 }, "Out High slope",
                     StringArray { "6 dB/oct", "12 dB/oct", "24 dB/oct" }, 1));
 
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "tone", 1 }, "Tone",
@@ -176,11 +182,13 @@ nm::Settings NoiseMatchEQAudioProcessor::readSettings() const
 
     s.lowCutHz   = get ("lowcut");
     s.highCutHz  = get ("highcut");
-    s.cutSlopeDb = slopeOf ("cutslope");
+    s.lowCutSlopeDb  = slopeOf ("lowslope");
+    s.highCutSlopeDb = slopeOf ("highslope");
 
     s.outLowCutHz  = get ("outlowcut");
     s.outHighCutHz = get ("outhighcut");
-    s.outSlopeDb   = slopeOf ("outslope");
+    s.outLowSlopeDb  = slopeOf ("outlowslope");
+    s.outHighSlopeDb = slopeOf ("outhighslope");
     return s;
 }
 

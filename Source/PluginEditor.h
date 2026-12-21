@@ -23,7 +23,7 @@ private:
     retro::PlotComponent plot;
     retro::FlavourSelector flavourSel;
     retro::ScoopSelector scoopSel;
-    retro::SlopeSelector filterSlopeSel, outSlopeSel;
+    retro::SlopeSelector lowSlopeSel, highSlopeSel, outLowSlopeSel, outHighSlopeSel;
 
     juce::TextButton learnButton, resetButton, autoGainButton;
     juce::Label statusLabel, hintLabel;

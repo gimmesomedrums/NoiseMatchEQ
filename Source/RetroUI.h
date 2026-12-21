@@ -64,7 +64,7 @@ namespace retro
         constexpr int knobTop = 588;
         inline int cellW() { return (W - 32) / 7; }
         inline juce::Rectangle<int> knobCell (int i) { return { 16 + i * cellW(), knobTop, cellW(), 124 }; }
-        inline juce::Rectangle<int> slopeRect (int firstCell) { return { 16 + firstCell * cellW() + 10, 716, 2 * cellW() - 20, 26 }; }
+        inline juce::Rectangle<int> slopeRect (int cell) { return { 16 + cell * cellW() + 14, 714, cellW() - 28, 24 }; }
         inline juce::Rectangle<int> groupFilter() { return { 12, 574, 4 + 3 * cellW(), H - 574 - 8 }; }
         inline juce::Rectangle<int> groupFinal()  { return { 16 + 3 * cellW() + 6, 574, 4 * cellW() - 2, H - 574 - 8 }; }
     }
@@ -310,7 +310,7 @@ namespace retro
         std::atomic<float>* ref;
     };
 
-    // Choix de pente (dB/octave) : petit interrupteur a 3 positions (6 / 12 / 24)
+    // Choix de pente (dB/octave) d'UNE coupure : petit interrupteur a 3 positions (6 / 12 / 24)
     class SlopeSelector : public ChoiceStrip
     {
     public:
@@ -318,17 +318,12 @@ namespace retro
 
         void paint (juce::Graphics& g) override
         {
-            auto area = getLocalBounds().toFloat().reduced (1.0f);
+            const auto area = getLocalBounds().toFloat().reduced (1.0f);
 
             g.setColour (creamLight);
             g.fillRoundedRectangle (area, 8.0f);
             g.setColour (kraft);
             g.drawRoundedRectangle (area, 8.0f, 1.5f);
-
-            auto cap = area.removeFromLeft (54.0f);
-            g.setColour (brown.withAlpha (0.85f));
-            g.setFont (serif (11.5f, false, true));
-            g.drawText (U ("dB/oct"), cap.toNearestInt(), juce::Justification::centred);
 
             static const char* const lab[3] = { "6", "12", "24" };
             const float w = area.getWidth() / 3.0f;
@@ -342,16 +337,14 @@ namespace retro
                     g.fillRoundedRectangle (r, 6.0f);
                 }
                 g.setColour (sel ? cream : brown.withAlpha (0.75f));
-                g.setFont (serif (13.0f, true));
+                g.setFont (serif (12.5f, true));
                 g.drawText (lab[i], r.toNearestInt(), juce::Justification::centred);
             }
         }
 
         void mouseDown (const juce::MouseEvent& e) override
         {
-            const auto area = getLocalBounds().toFloat().reduced (1.0f).withTrimmedLeft (54.0f);
-            if (e.position.x < area.getX())
-                return;
+            const auto area = getLocalBounds().toFloat().reduced (1.0f);
             select (juce::jlimit (0, 2, (int) ((e.position.x - area.getX()) / (area.getWidth() / 3.0f))));
         }
     };
@@ -469,6 +462,14 @@ namespace retro
             };
             frame (layout::groupFilter(), U ("FILTRE"));
             frame (layout::groupFinal(),  U ("RÉSULTAT FINAL"));
+
+            g.setColour (brown.withAlpha (0.7f));
+            g.setFont (serif (10.5f, false, true));
+            for (int cell = 1; cell <= 4; ++cell)
+            {
+                const auto r = layout::slopeRect (cell);
+                g.drawText (U ("pente dB/oct"), r.getX() - 6, r.getBottom() + 1, r.getWidth() + 12, 13, juce::Justification::centred);
+            }
 
             // boite en carton
             const auto box = layout::box().toFloat();

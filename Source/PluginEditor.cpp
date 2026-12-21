@@ -23,8 +23,10 @@ NoiseMatchEQAudioProcessorEditor::NoiseMatchEQAudioProcessorEditor (NoiseMatchEQ
     : AudioProcessorEditor (&p), proc (p),
       flavourSel (*p.apvts.getParameter ("reference")),
       scoopSel (*p.apvts.getParameter ("smoothing"), p.apvts.getRawParameterValue ("reference")),
-      filterSlopeSel (*p.apvts.getParameter ("cutslope")),
-      outSlopeSel (*p.apvts.getParameter ("outslope"))
+      lowSlopeSel (*p.apvts.getParameter ("lowslope")),
+      highSlopeSel (*p.apvts.getParameter ("highslope")),
+      outLowSlopeSel (*p.apvts.getParameter ("outlowslope")),
+      outHighSlopeSel (*p.apvts.getParameter ("outhighslope"))
 {
     setLookAndFeel (&laf);
 
@@ -33,8 +35,10 @@ NoiseMatchEQAudioProcessorEditor::NoiseMatchEQAudioProcessorEditor (NoiseMatchEQ
     addAndMakeVisible (plot);
     addAndMakeVisible (flavourSel);
     addAndMakeVisible (scoopSel);
-    addAndMakeVisible (filterSlopeSel);
-    addAndMakeVisible (outSlopeSel);
+    addAndMakeVisible (lowSlopeSel);
+    addAndMakeVisible (highSlopeSel);
+    addAndMakeVisible (outLowSlopeSel);
+    addAndMakeVisible (outHighSlopeSel);
 
     // Boutons
     learnButton.setButtonText (U ("Apprendre"));
@@ -130,8 +134,10 @@ void NoiseMatchEQAudioProcessorEditor::resized()
     place (5, toneLabel,    toneSlider);
     place (6, outputLabel,  outputSlider);
 
-    filterSlopeSel.setBounds (layout::slopeRect (1));
-    outSlopeSel.setBounds (layout::slopeRect (3));
+    lowSlopeSel.setBounds (layout::slopeRect (1));
+    highSlopeSel.setBounds (layout::slopeRect (2));
+    outLowSlopeSel.setBounds (layout::slopeRect (3));
+    outHighSlopeSel.setBounds (layout::slopeRect (4));
     autoGainButton.setBounds (layout::knobCell (6).withTrimmedTop (128).withHeight (28).reduced (6, 0));
 }
 

@@ -47,18 +47,20 @@ namespace nm
         // FILTRE : zone d'action de la correction (ne touche jamais au signal ni au calcul)
         double lowCutHz     = 20.0;     // <= 20,5 Hz : desactive
         double highCutHz    = 20000.0;  // >= 19990 Hz : desactive
-        double cutSlopeDb   = 12.0;     // 6, 12 ou 24 dB/octave
+        double lowCutSlopeDb  = 12.0;   // pente de chaque coupure : 6, 12 ou 24 dB/octave
+        double highCutSlopeDb = 12.0;
 
         // RESULTAT FINAL
         double toneDb       = 0.0;      // tilt EQ global : +toneDb a 20 kHz, -toneDb a 20 Hz (pivot ~632 Hz)
         double outLowCutHz  = 20.0;     // vrais coupe-bas / coupe-haut sur le signal
         double outHighCutHz = 20000.0;
-        double outSlopeDb   = 12.0;     // 6, 12 ou 24 dB/octave
+        double outLowSlopeDb  = 12.0;
+        double outHighSlopeDb = 12.0;
     };
 
     struct OutCuts
     {
-        double lowHz = 20.0, highHz = 20000.0, slopeDb = 12.0;
+        double lowHz = 20.0, highHz = 20000.0, lowSlopeDb = 12.0, highSlopeDb = 12.0;
         bool active() const noexcept { return lowHz > 20.5 || highHz < 19990.0; }
     };
 
@@ -100,26 +102,24 @@ namespace nm
     // Low cut / High cut du FILTRE : ils limitent la zone d'action de la correction (en dB) et ne touchent jamais au signal.
     // Hors de la plage, la correction retombe vers 0 dB. Poids = reponse en puissance d'un Butterworth : 1 dans la plage,
     // 0,5 a la frequence de coupure. N'intervient pas dans le calcul de la correction.
-    inline double cutWeight (double f, double lowHz, double highHz, double slopeDb) noexcept
+    inline double cutWeight (double f, double lowHz, double highHz, double lowSlopeDb, double highSlopeDb) noexcept
     {
-        const double n2 = 2.0 * butterworthOrder (slopeDb);
         double w = 1.0;
         if (lowHz > 20.5)
-            w *= 1.0 / (1.0 + std::pow (lowHz / std::max (f, 0.01), n2));
+            w *= 1.0 / (1.0 + std::pow (lowHz / std::max (f, 0.01), 2.0 * butterworthOrder (lowSlopeDb)));
         if (highHz < 19990.0)
-            w *= 1.0 / (1.0 + std::pow (f / highHz, n2));
+            w *= 1.0 / (1.0 + std::pow (f / highHz, 2.0 * butterworthOrder (highSlopeDb)));
         return w;
     }
 
     // Low cut / High cut du RESULTAT FINAL : vrais filtres (Butterworth) sur le signal, en dB.
     inline double outCutDb (double f, const OutCuts& oc) noexcept
     {
-        const double n2 = 2.0 * butterworthOrder (oc.slopeDb);
         double dB = 0.0;
         if (oc.lowHz > 20.5)
-            dB -= 10.0 * std::log10 (1.0 + std::pow (oc.lowHz / std::max (f, 0.01), n2));
+            dB -= 10.0 * std::log10 (1.0 + std::pow (oc.lowHz / std::max (f, 0.01), 2.0 * butterworthOrder (oc.lowSlopeDb)));
         if (oc.highHz < 19990.0)
-            dB -= 10.0 * std::log10 (1.0 + std::pow (f / oc.highHz, n2));
+            dB -= 10.0 * std::log10 (1.0 + std::pow (f / oc.highHz, 2.0 * butterworthOrder (oc.highSlopeDb)));
         return std::max (-100.0, dB);
     }
 
@@ -204,12 +204,12 @@ namespace nm
     inline Curves computeCurves (const std::vector<float>& avgPower, double sr, const Settings& s)
     {
         Curves c;
-        c.outCuts = { s.outLowCutHz, s.outHighCutHz, s.outSlopeDb };
+        c.outCuts = { s.outLowCutHz, s.outHighCutHz, s.outLowSlopeDb, s.outHighSlopeDb };
 
         std::array<double, kGridSize> tone {}, wCut {};
         for (int i = 0; i < kGridSize; ++i)
         {
-            wCut[(size_t) i] = cutWeight (gridFreq (i), s.lowCutHz, s.highCutHz, s.cutSlopeDb);
+            wCut[(size_t) i] = cutWeight (gridFreq (i), s.lowCutHz, s.highCutHz, s.lowCutSlopeDb, s.highCutSlopeDb);
             tone[(size_t) i] = tiltDb (gridFreq (i), s.toneDb);
         }
 
