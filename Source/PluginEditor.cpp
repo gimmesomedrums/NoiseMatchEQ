@@ -42,7 +42,8 @@ NoiseMatchEQAudioProcessorEditor::NoiseMatchEQAudioProcessorEditor (NoiseMatchEQ
 
     // Boutons
     learnButton.setButtonText (U ("Apprendre"));
-    learnButton.setColour (juce::TextButton::buttonColourId, teal);
+    learnButton.setColour (juce::TextButton::buttonColourId, creamLight);
+    learnButton.setColour (juce::TextButton::textColourOffId, brown);
     learnButton.onClick = [this]
     {
         if (proc.isLearning()) proc.stopLearning();
@@ -51,7 +52,8 @@ NoiseMatchEQAudioProcessorEditor::NoiseMatchEQAudioProcessorEditor (NoiseMatchEQ
     addAndMakeVisible (learnButton);
 
     resetButton.setButtonText (U ("Réinitialiser"));
-    resetButton.setColour (juce::TextButton::buttonColourId, kraftDark);
+    resetButton.setColour (juce::TextButton::buttonColourId, kraft);
+    resetButton.setColour (juce::TextButton::textColourOffId, brown);
     resetButton.onClick = [this] { proc.resetMatch(); };
     addAndMakeVisible (resetButton);
 
@@ -69,7 +71,7 @@ NoiseMatchEQAudioProcessorEditor::NoiseMatchEQAudioProcessorEditor (NoiseMatchEQ
     statusLabel.setColour (juce::Label::textColourId, brown);
     addAndMakeVisible (statusLabel);
 
-    hintLabel.setJustificationType (juce::Justification::centredLeft);
+    hintLabel.setJustificationType (juce::Justification::centred);
     hintLabel.setFont (serif (12.0f, false, true));
     hintLabel.setColour (juce::Label::textColourId, brown.withAlpha (0.8f));
     hintLabel.setText (U ("1) Clique sur « Apprendre »   2) Lance la lecture d'un passage représentatif   3) Clique sur « Arrêter »"),
@@ -115,9 +117,10 @@ void NoiseMatchEQAudioProcessorEditor::resized()
 
     statusLabel.setBounds (560, 20, 296, 26);
 
-    learnButton.setBounds (18, 526, 132, 32);
-    resetButton.setBounds (158, 526, 132, 32);
-    hintLabel.setBounds (302, 526, 562, 32);
+    // Apprendre / Reinitialiser : de part et d'autre du slogan, dans le bandeau turquoise
+    learnButton.setBounds (18, layout::bannerY + 6, 136, layout::bannerH - 12);
+    resetButton.setBounds (layout::W - 18 - 136, layout::bannerY + 6, 136, layout::bannerH - 12);
+    hintLabel.setBounds (16, 526, layout::W - 32, 26);
 
     auto place = [&] (int i, juce::Label& l, juce::Slider& sl)
     {
@@ -145,7 +148,8 @@ void NoiseMatchEQAudioProcessorEditor::timerCallback()
 {
     const bool learning = proc.isLearning();
     learnButton.setButtonText (learning ? U ("Arrêter") : U ("Apprendre"));
-    learnButton.setColour (juce::TextButton::buttonColourId, learning ? juce::Colour (0xffc0334f) : teal);
+    learnButton.setColour (juce::TextButton::buttonColourId, learning ? juce::Colour (0xffa83242) : creamLight);
+    learnButton.setColour (juce::TextButton::textColourOffId, learning ? cream : brown);
 
     juce::String status;
     if (learning)
@@ -166,5 +170,9 @@ void NoiseMatchEQAudioProcessorEditor::timerCallback()
     const float levelDb = proc.apvts.getRawParameterValue ("output")->load()
                           + (proc.apvts.getRawParameterValue ("autogain")->load() > 0.5f ? proc.getAutoGainDb() : 0.0f);
     plot.update (proc.getCurves(), refIndex, levelDb);
-    scoopSel.repaint();      // la couleur des boules suit la saveur
+    if (refIndex != lastRef)
+    {
+        lastRef = refIndex;
+        scoopSel.repaint();      // la glace des cuilleres suit la saveur
+    }
 }

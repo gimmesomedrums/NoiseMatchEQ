@@ -36,5 +36,7 @@ private:
     std::unique_ptr<SliderAtt> amountAtt, rangeLoAtt, rangeHiAtt, outLowAtt, outHighAtt, toneAtt, outputAtt;
     std::unique_ptr<ButtonAtt> autoGainAtt;
 
+    int lastRef = -1;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (NoiseMatchEQAudioProcessorEditor)
 };
